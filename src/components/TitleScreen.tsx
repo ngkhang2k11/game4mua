@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type FC } from 'react';
-import malePortraitUrl from '../assets/images/hero_portrait_male_1797414013895.jpg';
-import femalePortraitUrl from '../assets/images/hero_portrait_female_1797414014106.jpg';
+
 import {
   PLAYER_SPRITE_HEIGHT,
   PLAYER_SPRITE_WIDTH,
@@ -35,7 +34,7 @@ const CHARACTER_OPTIONS: readonly CharacterSpec[] = [
     label: 'Nam',
     roleTitle: 'Lãng Khách Lam',
     traitLine: 'Kiếm cổ ngữ · Áo choàng lam',
-    portraitUrl: malePortraitUrl,
+    portraitUrl: '',
     portraitAlt: 'Chân dung nhân vật nam Lãng Khách Lam cầm kiếm cổ ngữ',
     accent: '#5bc2e8',
     backdrop: 'radial-gradient(circle at 50% 35%, rgba(39, 98, 128, 0.42), rgba(16, 20, 28, 0.96))',
@@ -45,7 +44,7 @@ const CHARACTER_OPTIONS: readonly CharacterSpec[] = [
     label: 'Nữ',
     roleTitle: 'Thánh Nữ Đỏ',
     traitLine: 'Trượng nguyên tố · Trâm hoa anh đào',
-    portraitUrl: femalePortraitUrl,
+    portraitUrl: '',
     portraitAlt: 'Chân dung nhân vật nữ Thánh Nữ Đỏ cầm trượng nguyên tố',
     accent: '#f07da0',
     backdrop: 'radial-gradient(circle at 50% 35%, rgba(145, 42, 74, 0.42), rgba(16, 20, 28, 0.96))',
@@ -108,7 +107,10 @@ export const TitleScreen: FC<TitleScreenProps> = ({
   onSelectWorld,
   onStart,
 }) => {
-  const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
+  const [failedImages, setFailedImages] = useState<Record<string, boolean>>({
+    male: true,
+    female: true,
+  });
   const activeCharacter =
     CHARACTER_OPTIONS.find((c) => c.id === selectedGender) ?? CHARACTER_OPTIONS[0];
 
