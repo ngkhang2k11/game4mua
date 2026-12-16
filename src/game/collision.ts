@@ -22,8 +22,13 @@ export function makeCenterHitbox(
 }
 
 const nearbyPropsScratch: PropEntity[] = [];
+const nearbyDynamicScratch: Rect[] = [];
 
-export function hasCollisionAt(rect: Rect, world: WorldQueryProvider): boolean {
+export function hasCollisionAt(
+  rect: Rect,
+  world: WorldQueryProvider,
+  includeDynamic = true
+): boolean {
   const startCol = Math.floor(rect.x / world.tileSize);
   const endCol = Math.floor((rect.x + rect.width - 0.001) / world.tileSize);
   const startRow = Math.floor(rect.y / world.tileSize);
@@ -45,12 +50,22 @@ export function hasCollisionAt(rect: Rect, world: WorldQueryProvider): boolean {
     }
   }
 
+  if (includeDynamic && world.queryDynamicObstacles) {
+    nearbyDynamicScratch.length = 0;
+    world.queryDynamicObstacles(rect, nearbyDynamicScratch);
+    for (let i = 0; i < nearbyDynamicScratch.length; i++) {
+      if (rectsOverlap(rect, nearbyDynamicScratch[i])) {
+        return true;
+      }
+    }
+  }
+
   return false;
 }
 
 /**
  * Axis-separated AABB collision movement across infinite chunked terrain,
- * enabling smooth diagonal wall-sliding along water, cliffs, and prop bases.
+ * enabling smooth diagonal wall-sliding along water, cliffs, prop bases, and Ice Walls.
  */
 export function moveWithCollision(
   x: number,
@@ -59,23 +74,42 @@ export function moveWithCollision(
   hitboxHeight: number,
   dx: number,
   dy: number,
-  world: WorldQueryProvider
+  world: WorldQueryProvider,
+  includeDynamic = true
 ): Vector2 {
   let nextX = x + dx;
   let nextY = y;
 
   if (dx !== 0) {
     const rectX = makeCenterHitbox(nextX, nextY, hitboxWidth, hitboxHeight);
-    if (hasCollisionAt(rectX, world)) {
-      nextX = resolveAxisX(x, nextX, nextY, hitboxWidth, hitboxHeight, dx, world);
+    if (hasCollisionAt(rectX, world, includeDynamic)) {
+      nextX = resolveAxisX(
+        x,
+        nextX,
+        nextY,
+        hitboxWidth,
+        hitboxHeight,
+        dx,
+        world,
+        includeDynamic
+      );
     }
   }
 
   const targetY = y + dy;
   if (dy !== 0) {
     const rectY = makeCenterHitbox(nextX, targetY, hitboxWidth, hitboxHeight);
-    if (hasCollisionAt(rectY, world)) {
-      nextY = resolveAxisY(nextX, y, targetY, hitboxWidth, hitboxHeight, dy, world);
+    if (hasCollisionAt(rectY, world, includeDynamic)) {
+      nextY = resolveAxisY(
+        nextX,
+        y,
+        targetY,
+        hitboxWidth,
+        hitboxHeight,
+        dy,
+        world,
+        includeDynamic
+      );
     } else {
       nextY = targetY;
     }
@@ -91,7 +125,8 @@ function resolveAxisX(
   hitboxWidth: number,
   hitboxHeight: number,
   dx: number,
-  world: WorldQueryProvider
+  world: WorldQueryProvider,
+  includeDynamic: boolean
 ): number {
   const halfW = hitboxWidth * 0.5;
   let resolved = targetX;
@@ -136,7 +171,23 @@ function resolveAxisX(
     }
   }
 
-  if (hasCollisionAt(makeCenterHitbox(resolved, y, hitboxWidth, hitboxHeight), world)) {
+  if (includeDynamic && world.queryDynamicObstacles) {
+    nearbyDynamicScratch.length = 0;
+    world.queryDynamicObstacles(probeRect, nearbyDynamicScratch);
+    for (let i = 0; i < nearbyDynamicScratch.length; i++) {
+      const c = nearbyDynamicScratch[i];
+      if (!rectsOverlap(makeCenterHitbox(resolved, y, hitboxWidth, hitboxHeight), c)) {
+        continue;
+      }
+      if (dx > 0) {
+        resolved = Math.min(resolved, c.x - halfW);
+      } else {
+        resolved = Math.max(resolved, c.x + c.width + halfW);
+      }
+    }
+  }
+
+  if (hasCollisionAt(makeCenterHitbox(resolved, y, hitboxWidth, hitboxHeight), world, includeDynamic)) {
     return oldX;
   }
   return resolved;
@@ -149,7 +200,8 @@ function resolveAxisY(
   hitboxWidth: number,
   hitboxHeight: number,
   dy: number,
-  world: WorldQueryProvider
+  world: WorldQueryProvider,
+  includeDynamic: boolean
 ): number {
   const halfH = hitboxHeight * 0.5;
   let resolved = targetY;
@@ -194,7 +246,23 @@ function resolveAxisY(
     }
   }
 
-  if (hasCollisionAt(makeCenterHitbox(x, resolved, hitboxWidth, hitboxHeight), world)) {
+  if (includeDynamic && world.queryDynamicObstacles) {
+    nearbyDynamicScratch.length = 0;
+    world.queryDynamicObstacles(probeRect, nearbyDynamicScratch);
+    for (let i = 0; i < nearbyDynamicScratch.length; i++) {
+      const c = nearbyDynamicScratch[i];
+      if (!rectsOverlap(makeCenterHitbox(x, resolved, hitboxWidth, hitboxHeight), c)) {
+        continue;
+      }
+      if (dy > 0) {
+        resolved = Math.min(resolved, c.y - halfH);
+      } else {
+        resolved = Math.max(resolved, c.y + c.height + halfH);
+      }
+    }
+  }
+
+  if (hasCollisionAt(makeCenterHitbox(x, resolved, hitboxWidth, hitboxHeight), world, includeDynamic)) {
     return oldY;
   }
   return resolved;

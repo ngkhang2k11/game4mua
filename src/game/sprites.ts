@@ -3,7 +3,7 @@ import {
   PLAYER_SPRITE_WIDTH,
   TILE_SIZE,
 } from './constants';
-import type { CardinalDirection, PropKind, TileType } from './types';
+import type { CardinalDirection, PlayerGender, PropKind, TileType } from './types';
 
 function makeOffscreenCanvas(width: number, height: number): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
@@ -465,7 +465,7 @@ function buildPropSprite(kind: PropKind): HTMLCanvasElement {
   }
 }
 
-function buildPlayerFrame(
+function buildMalePlayerFrame(
   dir: CardinalDirection,
   frameIndex: number
 ): HTMLCanvasElement {
@@ -476,48 +476,66 @@ function buildPlayerFrame(
   const leftLegY = frameIndex === 1 ? 15 : 16;
   const rightLegY = frameIndex === 2 ? 15 : 16;
 
-  px(5, 2 + bobY, '#1c1b24', 6, 1);
-  px(4, 3 + bobY, '#1c1b24', 8, 5);
-  px(5, 3 + bobY, '#4d3326', 6, 4);
-  px(6, 3 + bobY, '#6e4936', 4, 2);
+  // Hair crown + dark pixel outline + silver brow circlet
+  px(5, 1 + bobY, '#191721', 6, 1);
+  px(4, 2 + bobY, '#191721', 8, 6);
+  px(5, 2 + bobY, '#593827', 6, 5);
+  px(5, 2 + bobY, '#7d4f36', 4, 2);
+  px(7, 2 + bobY, '#9c6648', 2, 1);
 
   if (dir === 'down') {
+    px(5, 4 + bobY, '#bfc9d4', 6, 1); // headband
     px(5, 5 + bobY, '#f2c6a0', 6, 3);
     px(6, 6 + bobY, '#1c1b24', 1, 1);
     px(9, 6 + bobY, '#1c1b24', 1, 1);
   } else if (dir === 'up') {
-    px(5, 4 + bobY, '#4d3326', 6, 4);
+    px(5, 3 + bobY, '#4d3022', 6, 5);
+    px(6, 4 + bobY, '#bfc9d4', 4, 1);
   } else if (dir === 'left') {
+    px(5, 4 + bobY, '#bfc9d4', 4, 1);
     px(5, 5 + bobY, '#f2c6a0', 4, 3);
     px(5, 6 + bobY, '#1c1b24', 1, 1);
   } else {
+    px(7, 4 + bobY, '#bfc9d4', 4, 1);
     px(7, 5 + bobY, '#f2c6a0', 4, 3);
     px(10, 6 + bobY, '#1c1b24', 1, 1);
   }
 
-  px(4, 8 + bobY, '#d97f34', 8, 2);
+  // Amber-gold woven scarf
+  px(4, 8 + bobY, '#b56324', 8, 2);
   px(5, 8 + bobY, '#f2b354', 5, 1);
   if (dir === 'down' || dir === 'left') {
     px(9, 9 + bobY, '#d97f34', 2, 2);
+  } else if (dir === 'up') {
+    px(6, 9 + bobY, '#d97f34', 3, 2);
   }
 
-  px(4, 10 + bobY, '#1c1b24', 8, 6);
-  px(5, 10 + bobY, '#2e636e', 6, 5);
-  px(6, 10 + bobY, '#3f838f', 4, 3);
-  px(5, 13 + bobY, '#593b25', 6, 1);
+  // Cerulean cloak & leather cross-strap + bronze shoulder guard
+  px(4, 10 + bobY, '#161821', 8, 6);
+  px(5, 10 + bobY, '#255766', 6, 5);
+  px(6, 10 + bobY, '#387c8c', 4, 3);
+  if (dir === 'down' || dir === 'left') {
+    px(4, 10 + bobY, '#8c5c2b', 2, 2); // bronze pauldron
+    px(4, 10 + bobY, '#c78a47', 1, 1);
+  } else if (dir === 'right') {
+    px(10, 10 + bobY, '#8c5c2b', 2, 2);
+    px(11, 10 + bobY, '#c78a47', 1, 1);
+  }
+  px(5, 13 + bobY, '#593b25', 6, 1); // belt
+  px(7, 13 + bobY, '#d6b669', 2, 1); // buckle
 
   const armLeftOff = frameIndex === 1 ? 1 : frameIndex === 2 ? -1 : 0;
   const armRightOff = -armLeftOff;
   if (dir === 'down' || dir === 'up') {
-    px(3, 10 + bobY + armLeftOff, '#295761', 1, 4);
+    px(3, 10 + bobY + armLeftOff, '#255766', 1, 4);
     px(3, 14 + bobY + armLeftOff, '#f2c6a0', 1, 1);
-    px(12, 10 + bobY + armRightOff, '#295761', 1, 4);
+    px(12, 10 + bobY + armRightOff, '#255766', 1, 4);
     px(12, 14 + bobY + armRightOff, '#f2c6a0', 1, 1);
   } else if (dir === 'left') {
-    px(7, 11 + bobY + armLeftOff, '#3f838f', 2, 3);
+    px(7, 11 + bobY + armLeftOff, '#387c8c', 2, 3);
     px(7, 14 + bobY + armLeftOff, '#f2c6a0', 2, 1);
   } else {
-    px(7, 11 + bobY + armRightOff, '#3f838f', 2, 3);
+    px(7, 11 + bobY + armRightOff, '#387c8c', 2, 3);
     px(7, 14 + bobY + armRightOff, '#f2c6a0', 2, 1);
   }
 
@@ -529,10 +547,125 @@ function buildPlayerFrame(
   return c;
 }
 
+function buildFemalePlayerFrame(
+  dir: CardinalDirection,
+  frameIndex: number
+): HTMLCanvasElement {
+  const c = makeOffscreenCanvas(PLAYER_SPRITE_WIDTH, PLAYER_SPRITE_HEIGHT);
+  const { px } = createPixelBrush(c, 2);
+
+  const bobY = frameIndex === 0 ? 0 : -1;
+  const leftLegY = frameIndex === 1 ? 15 : 16;
+  const rightLegY = frameIndex === 2 ? 15 : 16;
+  const hairFlutter = frameIndex === 1 ? -1 : frameIndex === 2 ? 1 : 0;
+
+  // Flowing wine-rose hair crown & long cascading locks
+  px(5, 1 + bobY, '#241421', 6, 1);
+  px(4, 2 + bobY, '#241421', 8, 6);
+  px(5, 2 + bobY, '#8c2e4b', 6, 5);
+  px(6, 2 + bobY, '#c44d73', 4, 2);
+
+  if (dir === 'down') {
+    // Side cascading hair locks
+    px(4, 5 + bobY, '#6b1f38', 1, 5);
+    px(11, 5 + bobY, '#6b1f38', 1, 5);
+    px(4, 6 + bobY, '#9c3255', 1, 3);
+    px(11, 6 + bobY, '#9c3255', 1, 3);
+    // Face + eyes + warm blush
+    px(5, 5 + bobY, '#f7cfb0', 6, 3);
+    px(5, 4 + bobY, '#9c3255', 2, 1);
+    px(9, 4 + bobY, '#9c3255', 2, 1);
+    px(6, 6 + bobY, '#3b1c22', 1, 1);
+    px(9, 6 + bobY, '#3b1c22', 1, 1);
+    px(5, 7 + bobY, '#f29b94', 1, 1);
+    px(10, 7 + bobY, '#f29b94', 1, 1);
+    // Sakura-gold hairpin on right temple
+    px(10, 3 + bobY, '#f9b7d2', 2, 2);
+    px(11, 3 + bobY, '#ffd859', 1, 1);
+  } else if (dir === 'up') {
+    // Full cascading back hair with sakura hairpin clasp
+    px(4, 3 + bobY, '#6b1f38', 8, 8);
+    px(5, 4 + bobY, '#9c3255', 6, 6);
+    px(6, 3 + bobY, '#c44d73', 4, 2);
+    px(5 + (hairFlutter > 0 ? 1 : 0), 10 + bobY, '#8c2e4b', 6, 2);
+    px(9, 4 + bobY, '#f9b7d2', 2, 2);
+    px(10, 4 + bobY, '#ffd859', 1, 1);
+  } else if (dir === 'left') {
+    px(5, 5 + bobY, '#f7cfb0', 4, 3);
+    px(5, 6 + bobY, '#3b1c22', 1, 1);
+    px(6, 7 + bobY, '#f29b94', 1, 1);
+    // Trailing hair & sakura hairpin
+    px(9, 3 + bobY, '#9c3255', 3, 7);
+    px(10 + (hairFlutter < 0 ? 0 : 1), 7 + bobY, '#6b1f38', 2, 4);
+    px(8, 3 + bobY, '#f9b7d2', 2, 2);
+    px(9, 3 + bobY, '#ffd859', 1, 1);
+  } else {
+    px(7, 5 + bobY, '#f7cfb0', 4, 3);
+    px(10, 6 + bobY, '#3b1c22', 1, 1);
+    px(9, 7 + bobY, '#f29b94', 1, 1);
+    px(4, 3 + bobY, '#9c3255', 3, 7);
+    px(4 - (hairFlutter > 0 ? 0 : 1), 7 + bobY, '#6b1f38', 2, 4);
+    px(6, 3 + bobY, '#f9b7d2', 2, 2);
+    px(6, 3 + bobY, '#ffd859', 1, 1);
+  }
+
+  // Crimson & ivory embroidered mantle collar + gold clasp
+  px(4, 8 + bobY, '#8f1d30', 8, 2);
+  px(5, 8 + bobY, '#efe5d0', 6, 1);
+  px(7, 9 + bobY, '#ffd859', 2, 1);
+
+  // Flared crimson mantle over deep-slate tunic + gold waist sash
+  px(4, 10 + bobY, '#241421', 8, 6);
+  px(5, 10 + bobY, '#353e4d', 6, 5);
+  px(4, 10 + bobY, '#bf3048', 2, 5);
+  px(10, 10 + bobY, '#bf3048', 2, 5);
+  px(5, 12 + bobY, '#e6b345', 6, 1); // gold sash
+  px(4, 14 + bobY, '#8f1d30', 8, 2); // crimson pleated hem
+  px(5, 15 + bobY, '#ffd859', 6, 1); // gold hem embroidery
+
+  const armLeftOff = frameIndex === 1 ? 1 : frameIndex === 2 ? -1 : 0;
+  const armRightOff = -armLeftOff;
+  if (dir === 'down' || dir === 'up') {
+    px(3, 10 + bobY + armLeftOff, '#bf3048', 1, 3);
+    px(3, 13 + bobY + armLeftOff, '#efe5d0', 1, 1);
+    px(3, 14 + bobY + armLeftOff, '#f7cfb0', 1, 1);
+    px(12, 10 + bobY + armRightOff, '#bf3048', 1, 3);
+    px(12, 13 + bobY + armRightOff, '#efe5d0', 1, 1);
+    px(12, 14 + bobY + armRightOff, '#f7cfb0', 1, 1);
+  } else if (dir === 'left') {
+    px(7, 11 + bobY + armLeftOff, '#bf3048', 2, 2);
+    px(7, 13 + bobY + armLeftOff, '#efe5d0', 2, 1);
+    px(7, 14 + bobY + armLeftOff, '#f7cfb0', 2, 1);
+  } else {
+    px(7, 11 + bobY + armRightOff, '#bf3048', 2, 2);
+    px(7, 13 + bobY + armRightOff, '#efe5d0', 2, 1);
+    px(7, 14 + bobY + armRightOff, '#f7cfb0', 2, 1);
+  }
+
+  // Nimble boots
+  px(5, leftLegY, '#241e26', 2, 3);
+  px(5, leftLegY, '#6e283b', 2, 2);
+  px(9, rightLegY, '#241e26', 2, 3);
+  px(9, rightLegY, '#6e283b', 2, 2);
+
+  return c;
+}
+
+export function buildPlayerSpriteFrame(
+  gender: PlayerGender,
+  dir: CardinalDirection,
+  frameIndex: number
+): HTMLCanvasElement {
+  return gender === 'female'
+    ? buildFemalePlayerFrame(dir, frameIndex)
+    : buildMalePlayerFrame(dir, frameIndex);
+}
+
 export interface SpriteAtlas {
   tiles: Record<TileType, HTMLCanvasElement[]>;
   props: Record<PropKind, HTMLCanvasElement>;
   player: Record<CardinalDirection, HTMLCanvasElement[]>;
+  playerByGender: Record<PlayerGender, Record<CardinalDirection, HTMLCanvasElement[]>>;
 }
 
 export function createSpriteAtlas(): SpriteAtlas {
@@ -588,14 +721,30 @@ export function createSpriteAtlas(): SpriteAtlas {
     props[p] = buildPropSprite(p);
   }
 
-  const player = {} as Record<CardinalDirection, HTMLCanvasElement[]>;
-  for (const d of directions) {
-    player[d] = [
-      buildPlayerFrame(d, 0),
-      buildPlayerFrame(d, 1),
-      buildPlayerFrame(d, 2),
-    ];
-  }
+  const buildDirectionSet = (
+    gender: PlayerGender
+  ): Record<CardinalDirection, HTMLCanvasElement[]> => {
+    const set = {} as Record<CardinalDirection, HTMLCanvasElement[]>;
+    for (const d of directions) {
+      set[d] = [
+        buildPlayerSpriteFrame(gender, d, 0),
+        buildPlayerSpriteFrame(gender, d, 1),
+        buildPlayerSpriteFrame(gender, d, 2),
+      ];
+    }
+    return set;
+  };
 
-  return { tiles, props, player };
+  const maleSet = buildDirectionSet('male');
+  const femaleSet = buildDirectionSet('female');
+
+  return {
+    tiles,
+    props,
+    player: maleSet,
+    playerByGender: {
+      male: maleSet,
+      female: femaleSet,
+    },
+  };
 }

@@ -1,12 +1,13 @@
-import { WORLD_ORDER } from './constants';
-import type { SeasonWorldId, Vector2 } from './types';
+import type { Vector2 } from './types';
 
 export interface InputCallbacks {
   onStartPressed?: () => void;
   onAttackPressed?: () => void;
   onPauseToggle?: () => void;
   onMuteToggle?: () => void;
-  onWorldSelect?: (worldId: SeasonWorldId) => void;
+  onInteractPressed?: () => void;
+  onSkillSlot?: (slotIndex: number) => void;
+  onToggleCollection?: () => void;
 }
 
 const MOVEMENT_KEYS = new Set([
@@ -19,6 +20,15 @@ const MOVEMENT_KEYS = new Set([
   'ArrowLeft',
   'ArrowRight',
 ]);
+
+const SKILL_KEY_SLOTS: Record<string, number> = {
+  Digit1: 0,
+  Digit2: 1,
+  Digit3: 2,
+  Digit4: 3,
+  Digit5: 4,
+  Digit6: 5,
+};
 
 export class InputManager {
   private readonly keysHeld = new Set<string>();
@@ -40,6 +50,15 @@ export class InputManager {
     } else if (e.code === 'KeyM') {
       e.preventDefault();
       this.callbacks.onMuteToggle?.();
+    } else if (e.code === 'KeyK') {
+      e.preventDefault();
+      this.callbacks.onToggleCollection?.();
+    } else if (e.code === 'KeyE') {
+      e.preventDefault();
+      this.callbacks.onInteractPressed?.();
+    } else if (e.code in SKILL_KEY_SLOTS) {
+      e.preventDefault();
+      this.callbacks.onSkillSlot?.(SKILL_KEY_SLOTS[e.code]);
     } else if (e.code === 'KeyJ') {
       e.preventDefault();
       this.callbacks.onAttackPressed?.();
@@ -49,14 +68,6 @@ export class InputManager {
       this.callbacks.onAttackPressed?.();
     } else if (e.code === 'Enter') {
       this.callbacks.onStartPressed?.();
-    } else if (e.code === 'Digit1') {
-      this.callbacks.onWorldSelect?.(WORLD_ORDER[0]);
-    } else if (e.code === 'Digit2') {
-      this.callbacks.onWorldSelect?.(WORLD_ORDER[1]);
-    } else if (e.code === 'Digit3') {
-      this.callbacks.onWorldSelect?.(WORLD_ORDER[2]);
-    } else if (e.code === 'Digit4') {
-      this.callbacks.onWorldSelect?.(WORLD_ORDER[3]);
     }
   };
 

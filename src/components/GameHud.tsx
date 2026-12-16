@@ -1,6 +1,7 @@
 import { useEffect, useState, type FC, type RefObject } from 'react';
-import { WORLD_META, WORLD_ORDER } from '../game/constants';
+import { WORLD_META } from '../game/constants';
 import type { HudSnapshot, SeasonWorldId } from '../game/types';
+import { SkillBar } from './SkillBar';
 import { TouchDpad } from './TouchDpad';
 
 interface GameHudProps {
@@ -9,7 +10,10 @@ interface GameHudProps {
   onPause: () => void;
   onToggleMute: () => void;
   onAttack: () => void;
-  onSwitchWorld: (worldId: SeasonWorldId) => void;
+  onCastSkill: (slotIndex: number) => void;
+  onOpenCollection: () => void;
+  onOpenLevelUpChoice: () => void;
+  onEnterGate: () => void;
   onTouchVector: (x: number, y: number) => void;
 }
 
@@ -37,7 +41,10 @@ export const GameHud: FC<GameHudProps> = ({
   onPause,
   onToggleMute,
   onAttack,
-  onSwitchWorld,
+  onCastSkill,
+  onOpenCollection,
+  onOpenLevelUpChoice,
+  onEnterGate,
   onTouchVector,
 }) => {
   const [showTouchPad, setShowTouchPad] = useState(false);
@@ -86,7 +93,57 @@ export const GameHud: FC<GameHudProps> = ({
             THĂNG CẤP {hud.levelUpBannerLevel} · {hud.levelUpBannerStage}
           </div>
           <div className="text-[11px] text-[#f5ebd6]">
-            Tăng Máu · Sát thương · Tốc độ
+            {hud.levelUpBannerSkill
+              ? `Mở khóa kỹ năng: ${hud.levelUpBannerSkill}`
+              : 'Tăng Máu · Sát thương · Tốc độ'}
+          </div>
+        </div>
+      )}
+
+      {/* Gate or Eye of Storm Arrival Toast */}
+      {hud.levelUpBannerLevel === null && hud.gateTransitionLabel && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="gate-transition-banner"
+          className="pixel-panel pointer-events-none fixed top-[176px] left-1/2 z-20 -translate-x-1/2 px-4 py-1.5 text-center sm:top-4"
+        >
+          <div className="text-xs font-bold tracking-wide text-[#f5ebd6]">
+            {hud.inEyeOfStorm ? hud.gateTransitionLabel : `Cửa Giao Mùa → ${hud.gateTransitionLabel}`}
+          </div>
+        </div>
+      )}
+
+      {/* Eye of the Storm Overlord Boss Health Bar */}
+      {hud.eyeOfStormBoss && hud.levelUpBannerLevel === null && !hud.gateTransitionLabel && (
+        <div
+          data-testid="eye-storm-boss-bar"
+          className="pixel-panel pointer-events-none fixed top-[194px] left-1/2 z-20 w-[min(92vw,340px)] -translate-x-1/2 border-[#c985ff] px-3 py-1.5 sm:top-4 sm:w-[380px]"
+        >
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="truncate text-xs font-bold tracking-wide text-[#e5c2ff] sm:text-sm">
+              {hud.eyeOfStormBoss.name}
+            </span>
+            <span className="font-pixel-mono shrink-0 text-[10px] font-bold text-[#ffd859]">
+              {hud.eyeOfStormBoss.tierLabel}
+            </span>
+          </div>
+          <div className="flex items-center justify-between gap-2 text-[10px] text-[#cfc6b4]">
+            <span className="truncate">{hud.eyeOfStormBoss.title}</span>
+            <span className="font-pixel-mono shrink-0 text-[#f5ebd6]">
+              {hud.eyeOfStormBoss.hp.toLocaleString('vi-VN')}/{hud.eyeOfStormBoss.maxHp.toLocaleString('vi-VN')}
+            </span>
+          </div>
+          <div className="mt-1 h-2.5 w-full border border-[#0b0d11] bg-[#211b2d]">
+            <div
+              className="h-full bg-[#c985ff] transition-all duration-150"
+              style={{
+                width: `${Math.max(
+                  0,
+                  Math.min(100, Math.round((hud.eyeOfStormBoss.hp / hud.eyeOfStormBoss.maxHp) * 100))
+                )}%`,
+              }}
+            />
           </div>
         </div>
       )}
@@ -120,7 +177,7 @@ export const GameHud: FC<GameHudProps> = ({
             {/* HP Bar */}
             <div className="flex items-center justify-between gap-2 pt-0.5 text-[10px] sm:text-[11px]">
               <span className="font-bold tracking-wide text-[#f5ebd6]">
-                MÁU
+                MÁU{hud.shieldHp > 0 ? ` (+${hud.shieldHp})` : ''}
               </span>
               <span
                 data-testid="hud-hp"
@@ -173,7 +230,7 @@ export const GameHud: FC<GameHudProps> = ({
           {/* World & Coordinates */}
           <div
             data-testid="hud-location"
-            className="pixel-panel-dark pointer-events-auto flex max-w-[196px] items-center gap-2 px-2 py-1.5 sm:max-w-none sm:px-2.5"
+            className="pixel-panel-dark pointer-events-auto flex max-w-[214px] items-center gap-2 px-2 py-1.5 sm:max-w-none sm:px-2.5"
           >
             <WorldPixelIcon worldId={hud.worldId} />
             <div className="flex min-w-0 flex-col leading-tight">
@@ -182,6 +239,16 @@ export const GameHud: FC<GameHudProps> = ({
               </span>
               <span className="font-pixel-mono truncate text-[10px] text-[#b5ac9a] sm:text-[11px]">
                 X:{hud.tileX} Y:{hud.tileY} · C({hud.chunkX},{hud.chunkY})
+              </span>
+              <span
+                data-testid="hud-eye-compass"
+                className={`font-pixel-mono truncate text-[10px] sm:text-[11px] ${
+                  hud.inEyeOfStorm ? 'font-bold text-[#c985ff]' : 'text-[#9fa9bc]'
+                }`}
+              >
+                {hud.inEyeOfStorm
+                  ? 'Mắt Bão · Tâm (10k,10k)'
+                  : `Mắt Bão (10k,10k): ${hud.eyeOfStormDirection} ${hud.eyeOfStormDistanceTiles} ô`}
               </span>
             </div>
           </div>
@@ -266,71 +333,74 @@ export const GameHud: FC<GameHudProps> = ({
         </div>
       </div>
 
-      {/* Bottom Perimeter: Touch Controls (mobile) & World Switcher */}
-      <div className="flex items-end justify-between gap-2">
-        {showTouchPad ? (
-          <div className="pb-1 pl-1">
-            <TouchDpad onVectorChange={onTouchVector} />
-          </div>
-        ) : (
-          <div />
-        )}
-
-        <div className="flex flex-col items-end gap-2">
-          {showTouchPad && (
+      {/* Bottom Perimeter: Level-Up Choice Prompt, Gate Prompt, Skill Bar, and Touch Controls (mobile) */}
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+        <div className="order-1 flex flex-col items-center gap-1.5 sm:order-2">
+          {hud.pendingSkillChoices > 0 && (
             <button
               type="button"
               tabIndex={-1}
-              data-testid="mobile-attack-btn"
-              aria-label="Đánh thường"
-              onPointerDown={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                onAttack();
+              data-testid="open-levelup-choice-btn"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onOpenLevelUpChoice();
               }}
-              className="pixel-btn pointer-events-auto flex h-14 w-14 cursor-pointer items-center justify-center bg-[#d98736] text-xs font-bold text-[#14181f] active:bg-[#e89b48]"
+              className="pixel-btn pointer-events-auto cursor-pointer whitespace-nowrap border-[#ffd859] bg-[#2a2414] px-3 py-1.5 text-xs font-bold text-[#ffd859] hover:bg-[#3a321b]"
             >
-              ĐÁNH
+              Lên cấp: Chọn kỹ năng (+{hud.pendingSkillChoices})
             </button>
           )}
 
-          <div
-            role="group"
-            aria-label="Chuyển thế giới mùa"
-            className="pixel-panel-dark pointer-events-auto grid grid-cols-2 gap-1 p-1 sm:flex sm:items-center"
-          >
-            {WORLD_ORDER.map((worldId, idx) => {
-              const meta = WORLD_META[worldId];
-              const active = hud.worldId === worldId;
-              return (
-                <button
-                  key={worldId}
-                  type="button"
-                  tabIndex={-1}
-                  data-world-switch={worldId}
-                  aria-pressed={active}
-                  onClick={(e) => {
-                    e.currentTarget.blur();
-                    onSwitchWorld(worldId);
-                  }}
-                  className={`min-h-[34px] cursor-pointer whitespace-nowrap border px-2 py-1 text-xs font-bold tracking-wide transition-colors ${
-                    active
-                      ? 'bg-[#2a3140] text-[#f7f0df]'
-                      : 'border-transparent bg-transparent text-[#b5ac9a] hover:bg-[#232934] hover:text-[#f5ebd6]'
-                  }`}
-                  style={{
-                    borderColor: active ? meta.accent : 'transparent',
-                  }}
-                >
-                  <span
-                    aria-hidden="true"
-                    className="mr-1.5 inline-block h-2 w-2"
-                    style={{ backgroundColor: meta.accent }}
-                  />
-                  {idx + 1}.{meta.shortName}
-                </button>
-              );
-            })}
+          {hud.nearbyGate && (
+            <button
+              type="button"
+              tabIndex={-1}
+              data-testid="gate-interact-btn"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onEnterGate();
+              }}
+              className="pixel-btn pointer-events-auto cursor-pointer whitespace-nowrap bg-[#1e2430] px-3 py-1.5 text-xs font-bold text-[#f5ebd6] hover:bg-[#2a3344]"
+              style={{ borderColor: hud.nearbyGate.accent }}
+            >
+              <span className="font-pixel-mono mr-1.5 text-[#ffd859]">[E]</span>
+              Bước qua {hud.nearbyGate.label} · {hud.nearbyGate.targetWorldName}
+            </button>
+          )}
+
+          <SkillBar
+            hud={hud}
+            onCastSlot={onCastSkill}
+            onOpenCollection={onOpenCollection}
+          />
+        </div>
+
+        <div className="order-2 flex items-end justify-between gap-2 sm:contents">
+          {showTouchPad ? (
+            <div className="pb-1 pl-1 sm:order-1">
+              <TouchDpad onVectorChange={onTouchVector} />
+            </div>
+          ) : (
+            <div className="hidden sm:order-1 sm:block sm:w-20" />
+          )}
+
+          <div className="flex flex-col items-end gap-2 sm:order-3 sm:w-20">
+            {showTouchPad && (
+              <button
+                type="button"
+                tabIndex={-1}
+                data-testid="mobile-attack-btn"
+                aria-label="Đánh thường"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onAttack();
+                }}
+                className="pixel-btn pointer-events-auto flex h-14 w-14 cursor-pointer items-center justify-center bg-[#d98736] text-xs font-bold text-[#14181f] active:bg-[#e89b48]"
+              >
+                ĐÁNH
+              </button>
+            )}
           </div>
         </div>
       </div>

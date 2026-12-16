@@ -130,6 +130,21 @@ export const MONSTER_TIERS: Record<MonsterTierId, MonsterTierSpec> = {
     knockbackResist: 0.97,
     cooldownScale: 0.52,
   },
+  overlord: {
+    id: 'overlord',
+    rank: 8,
+    roman: 'VIII',
+    label: 'Thống Lĩnh',
+    color: '#c985ff',
+    maxHp: 5200000,
+    damage: 5400,
+    speed: 176,
+    detectRange: 460,
+    powerReward: 600000,
+    scaleMultiplier: 1.88,
+    knockbackResist: 0.99,
+    cooldownScale: 0.46,
+  },
 };
 
 export const MONSTER_SPECIES: Record<MonsterSpeciesId, MonsterSpeciesSpec> = {
@@ -286,6 +301,21 @@ export const MONSTER_SPECIES: Record<MonsterSpeciesId, MonsterSpeciesSpec> = {
     preferredMinRange: 24,
     spriteSize: 38,
     hitboxSize: 22,
+  },
+
+  // Eye of the Storm Supreme Overlord
+  storm_overlord: {
+    id: 'storm_overlord',
+    name: 'Thống Lĩnh Mắt Bão',
+    worldId: 'winter',
+    behavior: 'guardian',
+    attackRange: 64,
+    windupDuration: 0.44,
+    attackCooldown: 1.35,
+    preferredMinRange: 28,
+    spriteSize: 40,
+    hitboxSize: 26,
+    projectileColor: '#c985ff',
   },
 };
 

@@ -1,6 +1,11 @@
 import type { ChunkManager } from './chunkManager';
 import { TILE_MINIMAP_COLORS } from './constants';
 import { MONSTER_TIERS } from './monsters/catalog';
+import {
+  EYE_OF_STORM_WORLD_X,
+  EYE_OF_STORM_WORLD_Y,
+} from './worlds/eyeOfStorm';
+import { getSeasonalGatesForWorld } from './worlds/gates';
 import type {
   CameraState,
   PlayerState,
@@ -181,6 +186,65 @@ export class MinimapRenderer {
       ctx.fillRect(Math.round(mp.x) - half - 1, Math.round(mp.y) - half - 1, size + 2, size + 2);
       ctx.fillStyle = MONSTER_TIERS[m.tier].color;
       ctx.fillRect(Math.round(mp.x) - half, Math.round(mp.y) - half, size, size);
+    }
+
+    // Seasonal Transition Gate markers
+    const gates = getSeasonalGatesForWorld(
+      worldId,
+      seed,
+      chunks.getGateSalt(),
+      player.x,
+      player.y,
+      Math.max(MINIMAP_WINDOW_COLS, MINIMAP_WINDOW_ROWS) * chunks.tileSize * 0.75
+    );
+    for (let i = 0; i < gates.length; i++) {
+      const g = gates[i];
+      const gp = worldToLocalMinimap(
+        g.x,
+        g.y,
+        centerTileX,
+        centerTileY,
+        chunks.tileSize,
+        this.width,
+        this.height
+      );
+      if (gp.x < 2 || gp.x > this.width - 2 || gp.y < 2 || gp.y > this.height - 2) {
+        continue;
+      }
+      const gx = Math.round(gp.x);
+      const gy = Math.round(gp.y);
+      ctx.fillStyle = '#0e1117';
+      ctx.fillRect(gx - 3, gy - 3, 6, 6);
+      ctx.fillStyle = g.accent;
+      ctx.fillRect(gx - 2, gy - 2, 4, 4);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(gx - 1, gy - 1, 2, 2);
+    }
+
+    // Eye of the Storm center marker when within minimap range
+    const eyePos = worldToLocalMinimap(
+      EYE_OF_STORM_WORLD_X,
+      EYE_OF_STORM_WORLD_Y,
+      centerTileX,
+      centerTileY,
+      chunks.tileSize,
+      this.width,
+      this.height
+    );
+    if (
+      eyePos.x >= 2 &&
+      eyePos.x <= this.width - 2 &&
+      eyePos.y >= 2 &&
+      eyePos.y <= this.height - 2
+    ) {
+      const ex = Math.round(eyePos.x);
+      const ey = Math.round(eyePos.y);
+      ctx.fillStyle = '#0e1117';
+      ctx.fillRect(ex - 4, ey - 4, 8, 8);
+      ctx.fillStyle = '#c985ff';
+      ctx.fillRect(ex - 3, ey - 3, 6, 6);
+      ctx.fillStyle = '#ffd859';
+      ctx.fillRect(ex - 1, ey - 1, 2, 2);
     }
 
     // Camera viewport rectangle

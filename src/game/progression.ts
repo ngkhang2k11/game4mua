@@ -32,6 +32,7 @@ export const TIER_SOFT_CAP_LEVEL: Record<MonsterTierId, number> = {
   high: 24,
   very_high: 36,
   extreme: 50,
+  overlord: 99,
 };
 
 export interface EvolutionStageSpec {
@@ -100,7 +101,10 @@ export function getEvolutionStageForLevel(level: number): EvolutionStageSpec {
   return matched;
 }
 
-export function computeCharacterStatsForLevel(level: number): CharacterLevelStats {
+export function computeCharacterStatsForLevel(
+  level: number,
+  hasStormAuthority = false
+): CharacterLevelStats {
   const lv = Math.max(1, Math.min(LEVELING_CONFIG.maxLevel, Math.floor(level)));
   const d = lv - 1;
   const evo = getEvolutionStageForLevel(lv);
@@ -114,7 +118,7 @@ export function computeCharacterStatsForLevel(level: number): CharacterLevelStat
     evolutionStage: evo.stage,
     evolutionLabel: evo.label,
     skillPowerBonus: Number((1 + d * 0.08).toFixed(2)),
-    skillSlotCapacity: 1 + Math.floor(lv / 4),
+    skillSlotCapacity: hasStormAuthority ? 6 : 4,
   };
 }
 
@@ -182,9 +186,10 @@ export function applyPowerPointsGain(
  */
 export function syncPlayerEvolutionStats(
   player: PlayerState,
-  restoreFullHp: boolean
+  restoreFullHp: boolean,
+  hasStormAuthority = false
 ): CharacterLevelStats {
-  const stats = computeCharacterStatsForLevel(player.level);
+  const stats = computeCharacterStatsForLevel(player.level, hasStormAuthority);
   const prevMaxHp = player.maxHp;
 
   player.maxHp = stats.maxHp;

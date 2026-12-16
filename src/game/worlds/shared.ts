@@ -206,6 +206,10 @@ export function isInsideSpawnSafeRadius(wx: number, wy: number, radius = 3): boo
   return Math.abs(wx) <= radius && Math.abs(wy) <= radius;
 }
 
+export function isOnSpawnCenterPad(wx: number, wy: number): boolean {
+  return Math.abs(wx) <= 1 && Math.abs(wy) <= 1;
+}
+
 export function iterateChunkTiles(
   cx: number,
   cy: number,

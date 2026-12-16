@@ -2,6 +2,8 @@ export type GameState = 'title' | 'playing' | 'paused' | 'gameover';
 
 export type CardinalDirection = 'down' | 'up' | 'left' | 'right';
 
+export type PlayerGender = 'male' | 'female';
+
 export type SeasonWorldId = 'spring' | 'summer' | 'autumn' | 'winter';
 
 export type BiomeKind = 'plains' | 'forest' | 'water' | 'special';
@@ -13,7 +15,8 @@ export type MonsterTierId =
   | 'mid_high'
   | 'high'
   | 'very_high'
-  | 'extreme';
+  | 'extreme'
+  | 'overlord';
 
 export type MonsterBehaviorType =
   | 'stalker'
@@ -33,7 +36,8 @@ export type MonsterSpeciesId =
   | 'bark_treant'
   | 'frost_wolf'
   | 'ice_wisp'
-  | 'yeti_brute';
+  | 'yeti_brute'
+  | 'storm_overlord';
 
 export type MonsterAiState =
   | 'idle'
@@ -51,11 +55,11 @@ export type MonsterAiState =
   | 'recover'
   | 'return';
 
-export type MonsterSkillKind = 'none' | 'barrage' | 'nova' | 'shockwave';
+export type MonsterSkillKind = 'none' | 'barrage' | 'nova' | 'shockwave' | 'rally';
 
 export interface MonsterTierSpec {
   id: MonsterTierId;
-  rank: 1 | 2 | 3 | 4 | 5 | 6 | 7;
+  rank: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
   roman: string;
   label: string;
   color: string;
@@ -87,7 +91,7 @@ export interface MonsterEntity {
   id: string;
   species: MonsterSpeciesId;
   tier: MonsterTierId;
-  tierRank: 1 | 2 | 3 | 4 | 5 | 6 | 7;
+  tierRank: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
   worldId: SeasonWorldId;
   behavior: MonsterBehaviorType;
   x: number;
@@ -127,6 +131,9 @@ export interface MonsterEntity {
   chargeDirX: number;
   chargeDirY: number;
   hitFlashTimer: number;
+  slowTimer: number;
+  slowPct: number;
+  stunTimer: number;
   knockbackVx: number;
   knockbackVy: number;
   walkPhase: number;
@@ -245,9 +252,11 @@ export interface WorldQueryProvider {
   readonly chunkPx: number;
   getTileAt(tx: number, ty: number): TileType | undefined;
   queryPropsInRect(rect: Rect, out: PropEntity[], seenIds?: Set<string>): PropEntity[];
+  queryDynamicObstacles?(rect: Rect, out: Rect[]): void;
 }
 
 export interface PlayerState {
+  gender: PlayerGender;
   x: number;
   y: number;
   vx: number;
@@ -277,6 +286,11 @@ export interface PlayerState {
   hitFlashTimer: number;
   attackCooldown: number;
   attackBufferTimer: number;
+  shieldHp: number;
+  shieldTimer: number;
+  speedBuffPct: number;
+  speedBuffTimer: number;
+  combatTimer: number;
   knockbackVx: number;
   knockbackVy: number;
 }
@@ -306,6 +320,7 @@ export interface RenderStats {
 
 export interface HudSnapshot {
   gameState: GameState;
+  gender: PlayerGender;
   worldId: SeasonWorldId;
   worldLabel: string;
   biomeLabel: string;
@@ -330,6 +345,34 @@ export interface HudSnapshot {
   evolutionLabel: string;
   levelUpBannerLevel: number | null;
   levelUpBannerStage: string;
+  levelUpBannerSkill: string | null;
   kills: number;
   muted: boolean;
+  hasStormAuthority: boolean;
+  stormRevealed: boolean;
+  inCombat: boolean;
+  maxSkillSlots: number;
+  unlockedSkills: string[];
+  equippedSkills: (string | null)[];
+  skillLevels: Record<string, number>;
+  pendingSkillChoices: number;
+  skillCooldowns: Record<string, number>;
+  shieldHp: number;
+  nearbyGate: {
+    targetWorld: SeasonWorldId;
+    label: string;
+    targetWorldName: string;
+    accent: string;
+  } | null;
+  gateTransitionLabel: string | null;
+  inEyeOfStorm: boolean;
+  eyeOfStormDistanceTiles: number;
+  eyeOfStormDirection: string;
+  eyeOfStormBoss: {
+    name: string;
+    title: string;
+    hp: number;
+    maxHp: number;
+    tierLabel: string;
+  } | null;
 }

@@ -7,7 +7,10 @@ import {
   TILE_SIZE,
 } from './constants';
 import { rectsOverlap } from './math';
-import { generateChunkMonsters } from './monsters/spawner';
+import {
+  generateChunkMonsters,
+  spawnReplacementMonster,
+} from './monsters/spawner';
 import type {
   BiomeKind,
   MonsterEntity,
@@ -20,10 +23,25 @@ import type {
   WorldQueryProvider,
 } from './types';
 import { getWorldGenerator } from './worlds/registry';
+import {
+  generateEyeOfStormChunkProps,
+  isWorldPosNearEyeOfStorm,
+  sampleEyeOfStormTile,
+} from './worlds/eyeOfStorm';
 import type { SeasonalWorldGenerator, TileSample } from './worlds/types';
 
 export function makeChunkKey(cx: number, cy: number): string {
   return `${cx},${cy}`;
+}
+
+interface MonsterRespawnTicket {
+  sourceId: string;
+  worldId: SeasonWorldId;
+  cx: number;
+  cy: number;
+  slot: number;
+  generation: number;
+  timer: number;
 }
 
 export class ChunkManager implements WorldQueryProvider {
@@ -33,6 +51,7 @@ export class ChunkManager implements WorldQueryProvider {
 
   private worldId: SeasonWorldId;
   private seed: number;
+  private gateSalt = 0;
   private generator: SeasonalWorldGenerator;
   private readonly chunks = new Map<string, WorldChunk>();
   private readonly sampleCache = new Map<string, TileSample>();
@@ -41,6 +60,9 @@ export class ChunkManager implements WorldQueryProvider {
   readonly monsters: MonsterEntity[] = [];
   /** Tracks monsters slain per world during the session */
   private readonly defeatedByWorld = new Map<SeasonWorldId, Set<string>>();
+  private readonly respawnQueue: MonsterRespawnTicket[] = [];
+  private respawnGeneration = 0;
+  private dynamicObstaclesProvider: ((rect: Rect, out: Rect[]) => void) | null = null;
 
   private lastCenterCX: number | null = null;
   private lastCenterCY: number | null = null;
@@ -54,12 +76,32 @@ export class ChunkManager implements WorldQueryProvider {
     this.generator = getWorldGenerator(worldId);
   }
 
+  setDynamicObstaclesProvider(
+    provider: ((rect: Rect, out: Rect[]) => void) | null
+  ): void {
+    this.dynamicObstaclesProvider = provider;
+  }
+
+  queryDynamicObstacles(rect: Rect, out: Rect[]): void {
+    if (this.dynamicObstaclesProvider) {
+      this.dynamicObstaclesProvider(rect, out);
+    }
+  }
+
   getWorldId(): SeasonWorldId {
     return this.worldId;
   }
 
   getSeed(): number {
     return this.seed;
+  }
+
+  getGateSalt(): number {
+    return this.gateSalt;
+  }
+
+  setGateSalt(salt: number): void {
+    this.gateSalt = salt;
   }
 
   getSpawnPoint(): Vector2 {
@@ -87,8 +129,64 @@ export class ChunkManager implements WorldQueryProvider {
     return set;
   }
 
-  markMonsterDefeated(monster: MonsterEntity): void {
+  markMonsterDefeated(
+    monster: MonsterEntity,
+    scheduleRespawn = true,
+    respawnDelaySec = 6.5
+  ): void {
     this.getDefeatedSet(monster.worldId).add(monster.id);
+    if (!scheduleRespawn) return;
+    if (this.respawnQueue.some((t) => t.sourceId === monster.id)) return;
+
+    const cx = Math.floor(monster.homeX / this.chunkPx);
+    const cy = Math.floor(monster.homeY / this.chunkPx);
+    const gen = ++this.respawnGeneration;
+    this.respawnQueue.push({
+      sourceId: monster.id,
+      worldId: monster.worldId,
+      cx,
+      cy,
+      slot: gen % 4,
+      generation: gen,
+      timer: Math.max(0.1, respawnDelaySec + (gen % 3) * 0.6),
+    });
+  }
+
+  updateMonsterRespawns(
+    dt: number,
+    playerX: number,
+    playerY: number
+  ): MonsterEntity[] {
+    const spawned: MonsterEntity[] = [];
+    for (let i = this.respawnQueue.length - 1; i >= 0; i--) {
+      const ticket = this.respawnQueue[i];
+      if (ticket.worldId !== this.worldId) continue;
+
+      ticket.timer -= dt;
+      if (ticket.timer > 0) continue;
+
+      this.respawnQueue.splice(i, 1);
+      if (!this.chunks.has(makeChunkKey(ticket.cx, ticket.cy))) continue;
+
+      const replacement = spawnReplacementMonster({
+        worldId: this.worldId,
+        cx: ticket.cx,
+        cy: ticket.cy,
+        slot: ticket.slot,
+        generation: ticket.generation,
+        rawSeed: this.seed,
+        world: this,
+        getBiomeAtTile: (tx, ty) => this.getBiomeAtTile(tx, ty),
+        avoidX: playerX,
+        avoidY: playerY,
+      });
+
+      if (replacement) {
+        this.monsters.push(replacement);
+        spawned.push(replacement);
+      }
+    }
+    return spawned;
   }
 
   exportDefeatedByWorld(): Partial<Record<SeasonWorldId, string[]>> {
@@ -115,6 +213,7 @@ export class ChunkManager implements WorldQueryProvider {
 
   clearDefeatedHistory(): void {
     this.defeatedByWorld.clear();
+    this.respawnQueue.length = 0;
   }
 
   switchWorld(nextWorldId: SeasonWorldId, nextSeed: number = this.seed): void {
@@ -132,6 +231,7 @@ export class ChunkManager implements WorldQueryProvider {
     }
     this.chunks.clear();
     this.monsters.length = 0;
+    this.respawnQueue.length = 0;
     this.sampleCache.clear();
     this.lastCenterCX = null;
     this.lastCenterCY = null;
@@ -220,7 +320,8 @@ export class ChunkManager implements WorldQueryProvider {
     const key = `${wx},${wy}`;
     const cached = this.sampleCache.get(key);
     if (cached) return cached;
-    const sample = this.generator.sampleTile(wx, wy, this.seed);
+    const eyeOverlay = sampleEyeOfStormTile(wx, wy);
+    const sample = eyeOverlay ?? this.generator.sampleTile(wx, wy, this.seed);
     this.sampleCache.set(key, sample);
     return sample;
   }
@@ -245,12 +346,19 @@ export class ChunkManager implements WorldQueryProvider {
       }
     }
 
-    const props = this.generator.generateChunkProps(
+    const rawProps = this.generator.generateChunkProps(
       cx,
       cy,
       this.seed,
       (wx, wy) => this.sampleWorldTile(wx, wy)
     );
+    const props = rawProps.filter(
+      (p) => !isWorldPosNearEyeOfStorm(p.x + p.width * 0.5, p.y + p.height * 0.5, 2)
+    );
+    const eyeProps = generateEyeOfStormChunkProps(cx, cy);
+    for (let i = 0; i < eyeProps.length; i++) {
+      props.push(eyeProps[i]);
+    }
 
     return {
       cx,
@@ -272,7 +380,7 @@ export class ChunkManager implements WorldQueryProvider {
       const ly = ((ty % this.chunkTiles) + this.chunkTiles) % this.chunkTiles;
       return chunk.tiles[ly * this.chunkTiles + lx];
     }
-    return this.generator.sampleTile(tx, ty, this.seed).tile;
+    return this.sampleWorldTile(tx, ty).tile;
   }
 
   getBiomeAtTile(tx: number, ty: number): BiomeKind {

@@ -5,6 +5,7 @@ import {
   createPropAtTile,
   getNearestSpecialCenter,
   isInsideSpawnSafeRadius,
+  isOnSpawnCenterPad,
   iterateChunkTiles,
 } from './shared';
 import type { SeasonalWorldGenerator, TileSample } from './types';
@@ -23,7 +24,7 @@ export const winterWorld: SeasonalWorldGenerator = {
 
     if (isInsideSpawnSafeRadius(wx, wy, 3)) {
       return {
-        tile: Math.abs(wx) <= 1 && Math.abs(wy) <= 1 ? 'stone_path' : 'packed_snow',
+        tile: isOnSpawnCenterPad(wx, wy) ? 'stone_path' : 'packed_snow',
         biome: 'plains',
       };
     }
@@ -71,7 +72,7 @@ export const winterWorld: SeasonalWorldGenerator = {
     const props: PropEntity[] = [];
 
     iterateChunkTiles(cx, cy, (wx, wy) => {
-      if (isInsideSpawnSafeRadius(wx, wy, 2)) return;
+      if (isInsideSpawnSafeRadius(wx, wy, 3)) return;
       const sample = sampleFn(wx, wy);
       if (sample.tile === 'water' || sample.tile === 'cliff_wall') return;
 

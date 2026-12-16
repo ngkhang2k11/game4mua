@@ -5,6 +5,7 @@ import {
   createPropAtTile,
   getNearestSpecialCenter,
   isInsideSpawnSafeRadius,
+  isOnSpawnCenterPad,
   iterateChunkTiles,
 } from './shared';
 import type { SeasonalWorldGenerator, TileSample } from './types';
@@ -23,7 +24,7 @@ export const summerWorld: SeasonalWorldGenerator = {
 
     if (isInsideSpawnSafeRadius(wx, wy, 3)) {
       return {
-        tile: Math.abs(wx) <= 1 && Math.abs(wy) <= 1 ? 'sun_stone' : 'sand',
+        tile: isOnSpawnCenterPad(wx, wy) ? 'sun_stone' : 'sand',
         biome: 'plains',
       };
     }
@@ -66,7 +67,7 @@ export const summerWorld: SeasonalWorldGenerator = {
     const props: PropEntity[] = [];
 
     iterateChunkTiles(cx, cy, (wx, wy) => {
-      if (isInsideSpawnSafeRadius(wx, wy, 2)) return;
+      if (isInsideSpawnSafeRadius(wx, wy, 3)) return;
       const sample = sampleFn(wx, wy);
       if (sample.tile === 'water' || sample.tile === 'bridge') return;
 

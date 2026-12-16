@@ -1,4 +1,4 @@
-import type { CardinalDirection, SeasonWorldId } from './types';
+import type { CardinalDirection, PlayerGender, SeasonWorldId } from './types';
 import { WORLD_ORDER } from './constants';
 
 export const PROGRESS_STORAGE_KEY = 'four_seasons_world_progress_v1';
@@ -18,12 +18,18 @@ export interface PlayerProgressRecord {
   updatedAt: number;
   worldId: SeasonWorldId;
   seed: number;
+  gender?: PlayerGender;
+  runGateSalt?: number;
   level: number;
   levelPoints: number;
   totalPowerPoints: number;
   kills: number;
   defeatedByWorld: Partial<Record<SeasonWorldId, string[]>>;
   posesByWorld: Partial<Record<SeasonWorldId, SavedWorldPoseRecord>>;
+  unlockedSkills?: string[];
+  equippedSkills?: (string | null)[];
+  skillLevels?: Record<string, number>;
+  pendingSkillChoices?: number;
 }
 
 export interface ProgressStorageAdapter {
@@ -43,6 +49,10 @@ function isValidFacing(value: unknown): value is CardinalDirection {
   return (
     value === 'down' || value === 'up' || value === 'left' || value === 'right'
   );
+}
+
+function isValidGender(value: unknown): value is PlayerGender {
+  return value === 'male' || value === 'female';
 }
 
 export function serializeProgressRecord(record: PlayerProgressRecord): string {
@@ -107,6 +117,11 @@ export function deserializeProgressRecord(
         typeof parsed.seed === 'number' && Number.isFinite(parsed.seed)
           ? Math.trunc(parsed.seed)
           : 202604,
+      ...(isValidGender(parsed.gender) ? { gender: parsed.gender } : {}),
+      ...(typeof parsed.runGateSalt === 'number' &&
+      Number.isFinite(parsed.runGateSalt)
+        ? { runGateSalt: Math.trunc(parsed.runGateSalt) }
+        : {}),
       level: Math.max(1, Math.trunc(parsed.level)),
       levelPoints:
         typeof parsed.levelPoints === 'number' && Number.isFinite(parsed.levelPoints)
@@ -123,6 +138,36 @@ export function deserializeProgressRecord(
           : 0,
       defeatedByWorld,
       posesByWorld,
+      ...(Array.isArray(parsed.unlockedSkills)
+        ? {
+            unlockedSkills: parsed.unlockedSkills.filter(
+              (id): id is string => typeof id === 'string'
+            ),
+          }
+        : {}),
+      ...(Array.isArray(parsed.equippedSkills)
+        ? {
+            equippedSkills: parsed.equippedSkills.map((id) =>
+              typeof id === 'string' ? id : null
+            ),
+          }
+        : {}),
+      ...(parsed.skillLevels && typeof parsed.skillLevels === 'object'
+        ? {
+            skillLevels: Object.fromEntries(
+              Object.entries(parsed.skillLevels).filter(
+                ([k, v]) =>
+                  typeof k === 'string' && typeof v === 'number' && Number.isFinite(v)
+              )
+            ),
+          }
+        : {}),
+      ...(typeof parsed.pendingSkillChoices === 'number' &&
+      Number.isFinite(parsed.pendingSkillChoices)
+        ? {
+            pendingSkillChoices: Math.max(0, Math.trunc(parsed.pendingSkillChoices)),
+          }
+        : {}),
     };
   } catch {
     return null;

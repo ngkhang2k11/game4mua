@@ -6,6 +6,13 @@ import { MONSTER_TIERS } from './monsters/catalog';
 import type { MonsterSpriteAtlas } from './monsters/sprites';
 import type { ParticlePool } from './particles';
 import type { SpriteAtlas } from './sprites';
+import { SkillEffectRenderer } from './skills/renderer';
+import type { SkillRuntimePool } from './skills/executor';
+import {
+  EYE_OF_STORM_WORLD_X,
+  EYE_OF_STORM_WORLD_Y,
+} from './worlds/eyeOfStorm';
+import { getSeasonalGatesForWorld, type SeasonalGate } from './worlds/gates';
 import type {
   CameraState,
   MonsterEntity,
@@ -17,9 +24,10 @@ import type {
 
 interface DrawableItem {
   sortY: number;
-  kind: 'player' | 'prop' | 'monster';
+  kind: 'player' | 'prop' | 'monster' | 'gate';
   prop?: PropEntity;
   monster?: MonsterEntity;
+  gate?: SeasonalGate;
 }
 
 export class GameRenderer {
@@ -29,6 +37,7 @@ export class GameRenderer {
   private readonly visibleMonstersBuffer: MonsterEntity[] = [];
   private readonly seenPropIds = new Set<string>();
   private readonly drawQueue: DrawableItem[] = [];
+  private readonly skillRenderer = new SkillEffectRenderer();
 
   constructor(atlas: SpriteAtlas, monsterAtlas: MonsterSpriteAtlas) {
     this.atlas = atlas;
@@ -80,7 +89,9 @@ export class GameRenderer {
     player: PlayerState,
     particles: ParticlePool,
     combatFx: CombatFxPool,
-    elapsedSec: number
+    elapsedSec: number,
+    skillRuntime?: SkillRuntimePool,
+    stormRevealed = false
   ): RenderStats {
     ctx.save();
     ctx.imageSmoothingEnabled = false;
@@ -217,11 +228,63 @@ export class GameRenderer {
     ctx.fillStyle = 'rgba(14, 18, 26, 0.3)';
     ctx.fillRect(Math.round(player.x - 8), Math.round(player.y + 1), 16, 5);
 
+    const gates = getSeasonalGatesForWorld(
+      chunks.getWorldId(),
+      chunks.getSeed(),
+      chunks.getGateSalt(),
+      player.x,
+      player.y,
+      Math.max(camera.viewWidth, camera.viewHeight)
+    );
+    for (let i = 0; i < gates.length; i++) {
+      const g = gates[i];
+      if (
+        isRectVisible(
+          { x: g.x - 28, y: g.y - 44, width: 56, height: 64 },
+          camera,
+          24
+        )
+      ) {
+        this.drawGatePad(ctx, g, elapsedSec);
+      }
+    }
+
+    if (
+      isRectVisible(
+        {
+          x: EYE_OF_STORM_WORLD_X - 240,
+          y: EYE_OF_STORM_WORLD_Y - 240,
+          width: 480,
+          height: 480,
+        },
+        camera,
+        40
+      )
+    ) {
+      this.drawEyeOfStormArenaSigil(ctx, elapsedSec);
+    }
+
+    if (skillRuntime) {
+      this.skillRenderer.renderGroundLayer(ctx, skillRuntime, camera, elapsedSec);
+    }
+
     // 4. Y-sorted 3/4 perspective draw queue
     this.drawQueue.length = 0;
     for (let i = 0; i < visibleProps.length; i++) {
       const p = visibleProps[i];
       this.drawQueue.push({ sortY: p.sortY, kind: 'prop', prop: p });
+    }
+    for (let i = 0; i < gates.length; i++) {
+      const g = gates[i];
+      if (
+        isRectVisible(
+          { x: g.x - 28, y: g.y - 44, width: 56, height: 64 },
+          camera,
+          24
+        )
+      ) {
+        this.drawQueue.push({ sortY: g.y + 8, kind: 'gate', gate: g });
+      }
     }
     for (let i = 0; i < this.visibleMonstersBuffer.length; i++) {
       const m = this.visibleMonstersBuffer[i];
@@ -244,6 +307,8 @@ export class GameRenderer {
         this.drawPlayer(ctx, player, elapsedSec);
       } else if (item.kind === 'monster' && item.monster) {
         this.drawMonster(ctx, item.monster, elapsedSec);
+      } else if (item.kind === 'gate' && item.gate) {
+        this.drawSeasonalGate(ctx, item.gate, elapsedSec);
       } else if (item.prop) {
         ctx.drawImage(this.atlas.props[item.prop.kind], item.prop.x, item.prop.y);
       }
@@ -257,8 +322,18 @@ export class GameRenderer {
       }
     }
 
-    // 6. Combat slash arc, projectiles, particles, and floating numbers
+    // 6. Combat slash arc, projectiles, skill effects, particles, and floating numbers
     this.drawSlashEffect(ctx, combatFx);
+    if (skillRuntime) {
+      this.skillRenderer.renderOverlayLayer(
+        ctx,
+        skillRuntime,
+        player,
+        camera,
+        elapsedSec,
+        stormRevealed
+      );
+    }
     this.drawProjectiles(ctx, combatFx, camera);
     particles.render(ctx, camera);
     this.drawFloatingTexts(ctx, combatFx, camera);
@@ -271,6 +346,95 @@ export class GameRenderer {
       monstersDrawn: this.visibleMonstersBuffer.length,
       loadedChunks: chunks.getLoadedChunkCount(),
     };
+  }
+
+  private drawGatePad(
+    ctx: CanvasRenderingContext2D,
+    gate: SeasonalGate,
+    elapsedSec: number
+  ): void {
+    const pulse = 0.55 + 0.45 * Math.sin(elapsedSec * 3.5);
+    const gx = Math.round(gate.x);
+    const gy = Math.round(gate.y);
+
+    ctx.fillStyle = 'rgba(14, 18, 26, 0.36)';
+    ctx.fillRect(gx - 18, gy - 6, 36, 18);
+
+    ctx.save();
+    ctx.globalAlpha = 0.25 + pulse * 0.2;
+    ctx.fillStyle = gate.accent;
+    ctx.fillRect(gx - 12, gy - 4, 24, 12);
+    ctx.globalAlpha = 0.65 + pulse * 0.3;
+    ctx.strokeStyle = gate.accent;
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(gx - 14.5, gy - 5.5, 29, 15);
+    ctx.restore();
+  }
+
+  private drawSeasonalGate(
+    ctx: CanvasRenderingContext2D,
+    gate: SeasonalGate,
+    elapsedSec: number
+  ): void {
+    const gx = Math.round(gate.x);
+    const baseY = Math.round(gate.y + 8);
+    const topY = baseY - 40;
+    const pulse = 0.5 + 0.5 * Math.sin(elapsedSec * 4.2);
+
+    // Portal stone arch frame
+    ctx.fillStyle = '#14181f';
+    ctx.fillRect(gx - 19, topY, 38, 40);
+
+    // Left & right carved stone pillars
+    ctx.fillStyle = '#535866';
+    ctx.fillRect(gx - 17, topY + 6, 7, 34);
+    ctx.fillRect(gx + 10, topY + 6, 7, 34);
+    ctx.fillStyle = '#737a8c';
+    ctx.fillRect(gx - 16, topY + 6, 3, 32);
+    ctx.fillRect(gx + 11, topY + 6, 3, 32);
+
+    // Arch lintel & stepped crown
+    ctx.fillStyle = '#626878';
+    ctx.fillRect(gx - 17, topY + 2, 34, 8);
+    ctx.fillStyle = '#8b93a6';
+    ctx.fillRect(gx - 15, topY + 2, 30, 2);
+
+    // Seasonal keystone gem at crown
+    ctx.fillStyle = '#14181f';
+    ctx.fillRect(gx - 4, topY - 2, 8, 8);
+    ctx.fillStyle = gate.accent;
+    ctx.fillRect(gx - 3, topY - 1, 6, 6);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(gx - 1, topY, 2, 2);
+
+    // Swirling portal interior
+    ctx.fillStyle = '#10141e';
+    ctx.fillRect(gx - 10, topY + 10, 20, 28);
+
+    ctx.save();
+    ctx.globalAlpha = 0.45 + pulse * 0.35;
+    ctx.fillStyle = gate.accent;
+    ctx.fillRect(gx - 8, topY + 12, 16, 24);
+    ctx.globalAlpha = 0.85;
+    ctx.fillStyle = '#ffffff';
+    const shimmerY = topY + 14 + Math.round(((elapsedSec * 14) % 18));
+    ctx.fillRect(gx - 5, shimmerY, 10, 2);
+    ctx.fillRect(gx - 2, topY + 15, 4, 18);
+    ctx.restore();
+
+    // Compact label badge above archway
+    ctx.font = 'bold 8px monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const labelW = Math.max(46, Math.ceil(ctx.measureText(gate.label).width) + 10);
+    const labelY = topY - 11;
+    ctx.fillStyle = 'rgba(14, 18, 26, 0.9)';
+    ctx.fillRect(Math.round(gx - labelW * 0.5), labelY - 6, labelW, 12);
+    ctx.strokeStyle = gate.accent;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(Math.round(gx - labelW * 0.5) + 0.5, labelY - 5.5, labelW - 1, 11);
+    ctx.fillStyle = gate.accent;
+    ctx.fillText(gate.label, gx, labelY);
   }
 
   private drawPlayer(
@@ -302,7 +466,9 @@ export class GameRenderer {
     if (player.isMoving) {
       frameIndex = Math.sin(player.walkPhase) >= 0 ? 1 : 2;
     }
-    const sprite = this.atlas.player[player.facing][frameIndex];
+    const genderAtlas =
+      this.atlas.playerByGender?.[player.gender] ?? this.atlas.player;
+    const sprite = genderAtlas[player.facing][frameIndex];
     const drawX = Math.round(player.x - player.spriteWidth * 0.5);
     const drawY = Math.round(
       player.y + player.hitboxHeight * 0.5 - player.spriteHeight + 2
@@ -356,7 +522,16 @@ export class GameRenderer {
     }
 
     if (m.aiState === 'skill_windup') {
-      if (m.activeSkillKind === 'shockwave') {
+      if (m.activeSkillKind === 'rally') {
+        const rallyRadius = 96;
+        ctx.fillStyle = `rgba(201, 133, 255, ${0.14 + pulse * 0.14})`;
+        ctx.strokeStyle = `rgba(255, 216, 89, ${0.75 + pulse * 0.25})`;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(m.x, m.y, rallyRadius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      } else if (m.activeSkillKind === 'shockwave') {
         const rankBoost = Math.max(0, m.tierRank - 5);
         const shockRadius = 74 + rankBoost * 12;
         ctx.fillStyle = `rgba(255, 75, 85, ${0.12 + pulse * 0.12})`;
@@ -505,18 +680,58 @@ export class GameRenderer {
     ctx.fillStyle = tier.color;
     ctx.fillText(tier.roman, bx - 5, by + barH * 0.5);
 
-    // Elite status icon/crown above bar for High+ tiers
+    // Elite status icon/crown above bar for High+ tiers (Overlord gets double violet-gold crown)
     if (isElite) {
       const cx = Math.round(m.x);
       const cy = by - 5;
       ctx.fillStyle = '#0e1117';
-      ctx.fillRect(cx - 4, cy, 8, 3);
-      ctx.fillStyle = '#ffd859';
-      ctx.fillRect(cx - 3, cy + 1, 6, 1);
-      ctx.fillRect(cx - 3, cy, 1, 1);
+      ctx.fillRect(cx - 5, cy - 1, 10, 4);
+      ctx.fillStyle = m.tierRank >= 8 ? '#c985ff' : '#ffd859';
+      ctx.fillRect(cx - 4, cy + 1, 8, 1);
+      ctx.fillRect(cx - 4, cy, 1, 1);
       ctx.fillRect(cx, cy - 1, 1, 2);
-      ctx.fillRect(cx + 2, cy, 1, 1);
+      ctx.fillRect(cx + 3, cy, 1, 1);
+      if (m.tierRank >= 8) {
+        ctx.fillStyle = '#ffd859';
+        ctx.fillRect(cx - 2, cy - 1, 4, 1);
+      }
     }
+  }
+
+  private drawEyeOfStormArenaSigil(
+    ctx: CanvasRenderingContext2D,
+    elapsedSec: number
+  ): void {
+    const cx = EYE_OF_STORM_WORLD_X;
+    const cy = EYE_OF_STORM_WORLD_Y;
+    const pulse = 0.55 + 0.45 * Math.sin(elapsedSec * 2.6);
+
+    ctx.save();
+    ctx.strokeStyle = `rgba(180, 140, 255, ${0.28 + pulse * 0.22})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 98, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = `rgba(255, 216, 89, ${0.25 + pulse * 0.25})`;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 56, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // 4 rotating storm-rune nodes
+    for (let i = 0; i < 4; i++) {
+      const ang = elapsedSec * 0.9 + (i * Math.PI) / 2;
+      const rx = Math.round(cx + Math.cos(ang) * 76);
+      const ry = Math.round(cy + Math.sin(ang) * 76);
+      ctx.fillStyle = '#14181f';
+      ctx.fillRect(rx - 4, ry - 4, 8, 8);
+      ctx.fillStyle = '#c985ff';
+      ctx.fillRect(rx - 3, ry - 3, 6, 6);
+      ctx.fillStyle = '#ffd859';
+      ctx.fillRect(rx - 1, ry - 1, 2, 2);
+    }
+    ctx.restore();
   }
 
   private drawSlashEffect(

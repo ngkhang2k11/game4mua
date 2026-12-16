@@ -6,6 +6,7 @@ interface PauseModalProps {
   worldId: SeasonWorldId;
   seed: number;
   onResume: () => void;
+  onApproachEyeOfStorm: () => void;
   onResetPosition: () => void;
   onReturnToTitle: () => void;
 }
@@ -14,6 +15,7 @@ export const PauseModal: FC<PauseModalProps> = ({
   worldId,
   seed,
   onResume,
+  onApproachEyeOfStorm,
   onResetPosition,
   onReturnToTitle,
 }) => {
@@ -42,6 +44,14 @@ export const PauseModal: FC<PauseModalProps> = ({
             className="pixel-btn min-h-[44px] w-full cursor-pointer whitespace-nowrap bg-[#d98736] px-4 py-2.5 text-sm font-bold tracking-wide text-[#14181f] hover:bg-[#e89b48]"
           >
             Tiếp tục
+          </button>
+          <button
+            type="button"
+            data-testid="warp-eye-of-storm-btn"
+            onClick={onApproachEyeOfStorm}
+            className="pixel-btn min-h-[44px] w-full cursor-pointer whitespace-nowrap border-[#c985ff] bg-[#2a1f3d] px-4 py-2.5 text-sm font-semibold text-[#e5c2ff] hover:bg-[#382a52]"
+          >
+            Đến rìa Mắt Bão (10k, 10k)
           </button>
           <button
             type="button"

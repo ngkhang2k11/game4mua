@@ -38,17 +38,67 @@ import {
   type PlayerProgressRecord,
   type ProgressStorageAdapter,
 } from './storage';
+import { getSkillById } from './skills/catalog';
+import {
+  createCooldownMap,
+  isSkillReady,
+  resetAllCooldowns,
+  startSkillCooldown,
+  tickCooldowns,
+} from './skills/cooldowns';
+import { SkillRuntimePool } from './skills/executor';
+import {
+  canUseSkill,
+  createInitialLoadout,
+  equipSkillInLoadout,
+  getMaxSkillSlots,
+  normalizeEquippedLoadout,
+  unequipSkillFromLoadout,
+  type LoadoutMutationResult,
+} from './skills/loadout';
+import {
+  createInitialUnlockedSkills,
+  normalizeUnlockedSkills,
+  pickRandomLockedSkill,
+  unlockRandomSkillsForLevelUp,
+} from './skills/unlocks';
+import {
+  canUpgradeAnyUnlockedSkill,
+  getEffectiveSkillDefinition,
+  getSkillLevel,
+  normalizeSkillLevels,
+  upgradeExistingSkill,
+  type UpgradeSkillResult,
+} from './skills/upgrades';
+import type { SkillCooldownMap } from './skills/types';
+import { MONSTER_SPECIES, MONSTER_TIERS } from './monsters/catalog';
+import {
+  EYE_OF_STORM_APPROACH_TILE_X,
+  EYE_OF_STORM_APPROACH_TILE_Y,
+  getEyeOfStormCompassDirection,
+  isEyeOfStormBossId,
+  isInsideEyeOfStormZone,
+} from './worlds/eyeOfStorm';
+import {
+  createRandomGateSalt,
+  findNearestInteractableGate,
+  findTriggeredGate,
+} from './worlds/gates';
 import type {
   CameraState,
   CardinalDirection,
   GameState,
   HudSnapshot,
+  PlayerGender,
   PlayerState,
   SeasonWorldId,
 } from './types';
 
 export interface EngineListeners {
   onHudUpdate: (snapshot: HudSnapshot) => void;
+  onToggleCollection?: () => void;
+  onLevelUpChoiceRequested?: () => void;
+  onCloseLevelUpChoice?: () => void;
 }
 
 interface SavedWorldPose {
@@ -66,6 +116,7 @@ export class GameEngine {
 
   private readonly particles: ParticlePool;
   private readonly combatFx: CombatFxPool;
+  private readonly skillRuntime: SkillRuntimePool;
   private readonly renderer: GameRenderer;
   private readonly minimap: MinimapRenderer;
   private readonly storage: ProgressStorageAdapter;
@@ -86,10 +137,27 @@ export class GameEngine {
   private levelUpBannerTimer = 0;
   private levelUpBannerLevel: number | null = null;
   private levelUpBannerStage = '';
+  private levelUpBannerSkill: string | null = null;
+  private gateCooldownTimer = 0;
+  private gateTransitionTimer = 0;
+  private gateTransitionLabel: string | null = null;
   private syncVersion = 0;
   private pendingAimAngle: number | null = null;
   private listeners: EngineListeners;
   private lastSnapshotKey = '';
+
+  private hasStormAuthority: boolean;
+  private stormRevealed = false;
+  private unlockedSkills: string[];
+  private equippedSkills: (string | null)[];
+  private skillLevels: Record<string, number>;
+  private pendingSkillChoices = 0;
+  private skillCooldowns: SkillCooldownMap = createCooldownMap();
+  private collectionOpen = false;
+  private levelUpChoiceOpen = false;
+  private runGateSalt: number;
+  private wasInEyeOfStorm = false;
+  private eyeBannerTimer = 0;
 
   constructor(
     mainCanvas: HTMLCanvasElement,
@@ -97,8 +165,11 @@ export class GameEngine {
     options: {
       initialState?: GameState;
       initialWorld?: SeasonWorldId;
+      initialGender?: PlayerGender;
+      initialTile?: { x: number; y: number };
       seed?: number;
       storage?: ProgressStorageAdapter;
+      stormBearer?: boolean;
     } = {}
   ) {
     this.mainCanvas = mainCanvas;
@@ -106,14 +177,19 @@ export class GameEngine {
     this.listeners = listeners;
     this.sound = new SoundManager();
     this.storage = options.storage ?? new LocalStorageProgressAdapter();
+    this.hasStormAuthority = Boolean(options.stormBearer);
 
     const saved = this.storage.load();
     const initialWorld = options.initialWorld ?? saved?.worldId ?? 'spring';
+    const initialGender: PlayerGender =
+      options.initialGender ?? saved?.gender ?? 'male';
     const seed = options.seed ?? saved?.seed ?? DEFAULT_WORLD_SEED;
+    this.runGateSalt = saved?.runGateSalt ?? createRandomGateSalt();
 
     this.chunks = new ChunkManager(initialWorld, seed);
+    this.chunks.setGateSalt(this.runGateSalt);
     const spawn = this.chunks.getSpawnPoint();
-    this.player = createPlayer(spawn);
+    this.player = createPlayer(spawn, initialGender);
 
     if (saved) {
       this.syncVersion = saved.syncVersion;
@@ -121,7 +197,7 @@ export class GameEngine {
       this.player.levelPoints = saved.levelPoints;
       this.player.powerPoints = saved.totalPowerPoints;
       this.player.kills = saved.kills;
-      syncPlayerEvolutionStats(this.player, true);
+      syncPlayerEvolutionStats(this.player, true, this.hasStormAuthority);
       this.chunks.restoreDefeatedByWorld(saved.defeatedByWorld);
 
       for (const [w, pose] of Object.entries(saved.posesByWorld)) {
@@ -135,9 +211,49 @@ export class GameEngine {
         this.player.y = restoredPose.y;
         this.player.facing = restoredPose.facing;
       }
+    } else {
+      syncPlayerEvolutionStats(this.player, true, this.hasStormAuthority);
+    }
+
+    this.unlockedSkills = saved
+      ? normalizeUnlockedSkills({
+          rawUnlocked: saved.unlockedSkills,
+          level: this.player.level,
+          hasStormAuthority: this.hasStormAuthority,
+          fallbackEquipped: saved.equippedSkills,
+        })
+      : createInitialUnlockedSkills(this.hasStormAuthority);
+
+    this.equippedSkills = saved?.equippedSkills
+      ? normalizeEquippedLoadout(
+          saved.equippedSkills,
+          this.hasStormAuthority,
+          this.unlockedSkills
+        )
+      : createInitialLoadout(this.hasStormAuthority, this.unlockedSkills);
+
+    this.skillLevels = normalizeSkillLevels(saved?.skillLevels, this.unlockedSkills);
+    this.pendingSkillChoices = saved?.pendingSkillChoices ?? 0;
+    if (this.pendingSkillChoices > 0 && !this.hasAnyAvailableSkillChoice()) {
+      this.pendingSkillChoices = 0;
+    }
+
+    if (options.initialTile) {
+      this.player.x = (options.initialTile.x + 0.5) * this.chunks.tileSize;
+      this.player.y = (options.initialTile.y + 0.5) * this.chunks.tileSize;
+      this.player.facing = 'right';
     }
 
     this.chunks.updateAroundPosition(this.player.x, this.player.y);
+
+    const startTileX = Math.floor(this.player.x / this.chunks.tileSize);
+    const startTileY = Math.floor(this.player.y / this.chunks.tileSize);
+    if (isInsideEyeOfStormZone(startTileX, startTileY)) {
+      this.wasInEyeOfStorm = true;
+      if (this.hasStormAuthority) {
+        this.stormRevealed = true;
+      }
+    }
 
     this.camera = createCamera(this.cssWidth, this.cssHeight);
     snapCameraToTarget(this.camera, this.player.x, this.player.y);
@@ -146,6 +262,10 @@ export class GameEngine {
     const monsterAtlas = createMonsterSpriteAtlas();
     this.particles = new ParticlePool();
     this.combatFx = new CombatFxPool();
+    this.skillRuntime = new SkillRuntimePool();
+    this.chunks.setDynamicObstaclesProvider((rect, out) =>
+      this.skillRuntime.queryDynamicObstacles(rect, out)
+    );
     this.renderer = new GameRenderer(atlas, monsterAtlas);
     this.minimap = new MinimapRenderer(160, 120);
 
@@ -156,11 +276,29 @@ export class GameEngine {
         }
       },
       onAttackPressed: () => {
-        if (this.gameState === 'playing') {
+        if (this.gameState === 'playing' && !this.collectionOpen && !this.levelUpChoiceOpen) {
           this.requestAttack();
         }
       },
+      onSkillSlot: (slotIndex) => {
+        if (this.gameState === 'playing' && !this.collectionOpen && !this.levelUpChoiceOpen) {
+          this.castSkillSlot(slotIndex);
+        }
+      },
+      onToggleCollection: () => {
+        if (this.gameState === 'playing' && !this.levelUpChoiceOpen) {
+          this.listeners.onToggleCollection?.();
+        }
+      },
       onPauseToggle: () => {
+        if (this.levelUpChoiceOpen) {
+          this.listeners.onCloseLevelUpChoice?.();
+          return;
+        }
+        if (this.collectionOpen) {
+          this.listeners.onToggleCollection?.();
+          return;
+        }
         if (this.gameState === 'playing') {
           this.pauseGame();
         } else if (this.gameState === 'paused') {
@@ -170,8 +308,10 @@ export class GameEngine {
       onMuteToggle: () => {
         this.toggleMute();
       },
-      onWorldSelect: (worldId) => {
-        this.switchWorld(worldId);
+      onInteractPressed: () => {
+        if (this.gameState === 'playing' && !this.collectionOpen && !this.levelUpChoiceOpen) {
+          this.tryEnterNearbyGate();
+        }
       },
     });
 
@@ -249,15 +389,288 @@ export class GameEngine {
       updatedAt: Date.now(),
       worldId: currentWorld,
       seed: this.chunks.getSeed(),
+      gender: this.player.gender,
+      runGateSalt: this.runGateSalt,
       level: this.player.level,
       levelPoints: this.player.levelPoints,
       totalPowerPoints: this.player.powerPoints,
       kills: this.player.kills,
       defeatedByWorld: this.chunks.exportDefeatedByWorld(),
       posesByWorld,
+      unlockedSkills: [...this.unlockedSkills],
+      equippedSkills: [...this.equippedSkills],
+      skillLevels: { ...this.skillLevels },
+      pendingSkillChoices: this.pendingSkillChoices,
     };
     this.storage.save(record);
     return record;
+  }
+
+  private hasAnyAvailableSkillChoice(): boolean {
+    return (
+      pickRandomLockedSkill(this.unlockedSkills, this.hasStormAuthority) !== null ||
+      canUpgradeAnyUnlockedSkill(this.unlockedSkills, this.skillLevels)
+    );
+  }
+
+  setCollectionOpen(open: boolean): void {
+    this.collectionOpen = open;
+    if (open) {
+      this.input.clearAll();
+    }
+    this.emitHudSnapshot(true);
+  }
+
+  setLevelUpChoiceOpen(open: boolean): void {
+    this.levelUpChoiceOpen = open && this.pendingSkillChoices > 0;
+    if (this.levelUpChoiceOpen) {
+      this.input.clearAll();
+    }
+    this.emitHudSnapshot(true);
+  }
+
+  isInCombat(): boolean {
+    if (this.player.combatTimer > 0) return true;
+    for (let i = 0; i < this.chunks.monsters.length; i++) {
+      const m = this.chunks.monsters[i];
+      if (m.dead) continue;
+      if (
+        m.aiState === 'chase' ||
+        m.aiState === 'sprint' ||
+        m.aiState === 'flee' ||
+        m.aiState === 'windup' ||
+        m.aiState === 'attack' ||
+        m.aiState === 'skill_windup' ||
+        m.aiState === 'skill_cast' ||
+        m.aiState === 'teleport_out' ||
+        m.aiState === 'teleport_in'
+      ) {
+        if (Math.hypot(m.x - this.player.x, m.y - this.player.y) <= 240) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  equipSkill(skillId: string, slotIndex: number): LoadoutMutationResult {
+    const res = equipSkillInLoadout({
+      equipped: this.equippedSkills,
+      skillId,
+      slotIndex,
+      hasStormAuthority: this.hasStormAuthority,
+      inCombat: this.isInCombat(),
+      unlockedSkills: this.unlockedSkills,
+    });
+    if (res.ok) {
+      this.equippedSkills = res.equipped;
+      this.saveProgress();
+      this.emitHudSnapshot(true);
+    }
+    return res;
+  }
+
+  unequipSkill(slotIndex: number): LoadoutMutationResult {
+    const res = unequipSkillFromLoadout({
+      equipped: this.equippedSkills,
+      slotIndex,
+      hasStormAuthority: this.hasStormAuthority,
+      inCombat: this.isInCombat(),
+      unlockedSkills: this.unlockedSkills,
+    });
+    if (res.ok) {
+      this.equippedSkills = res.equipped;
+      this.saveProgress();
+      this.emitHudSnapshot(true);
+    }
+    return res;
+  }
+
+  private handleLevelUp(newLevel: number, levelsGained: number): void {
+    this.sound.playLevelUp();
+    this.pendingSkillChoices += Math.max(1, Math.floor(levelsGained));
+    if (!this.hasAnyAvailableSkillChoice()) {
+      this.pendingSkillChoices = 0;
+    }
+
+    this.levelUpBannerTimer = 3.2;
+    this.levelUpBannerLevel = newLevel;
+    this.levelUpBannerStage = this.player.evolutionLabel;
+    this.levelUpBannerSkill =
+      this.pendingSkillChoices > 0
+        ? 'Chọn kỹ năng ngẫu nhiên hoặc nâng cấp!'
+        : null;
+
+    if (this.pendingSkillChoices > 0) {
+      this.levelUpChoiceOpen = true;
+      this.input.clearAll();
+      this.listeners.onLevelUpChoiceRequested?.();
+    }
+
+    this.saveProgress();
+    this.emitHudSnapshot(true);
+  }
+
+  claimRandomSkillChoice(): { ok: boolean; skillId?: string; skillName?: string } {
+    if (this.pendingSkillChoices <= 0) return { ok: false };
+    const unlockRes = unlockRandomSkillsForLevelUp({
+      unlockedSkills: this.unlockedSkills,
+      equippedSkills: this.equippedSkills,
+      levelsGained: 1,
+      hasStormAuthority: this.hasStormAuthority,
+    });
+    const picked = unlockRes.newlyUnlocked[0];
+    if (!picked) return { ok: false };
+
+    this.unlockedSkills = unlockRes.unlockedSkills;
+    this.equippedSkills = unlockRes.equippedSkills;
+    this.skillLevels = normalizeSkillLevels(this.skillLevels, this.unlockedSkills);
+    this.pendingSkillChoices = Math.max(0, this.pendingSkillChoices - 1);
+    if (this.pendingSkillChoices === 0 || !this.hasAnyAvailableSkillChoice()) {
+      this.pendingSkillChoices = 0;
+      this.levelUpChoiceOpen = false;
+    }
+
+    this.levelUpBannerTimer = 2.8;
+    this.levelUpBannerSkill = `Mở mới: ${picked.name}`;
+    this.particles.spawnBurst(
+      this.player.x,
+      this.player.y - 10,
+      picked.visual.primaryColor,
+      16
+    );
+    this.combatFx.spawnText(
+      this.player.x,
+      this.player.y - 32,
+      `+${picked.name}`,
+      picked.visual.primaryColor
+    );
+    this.sound.playSkillCast(picked.season);
+    this.saveProgress();
+    this.emitHudSnapshot(true);
+    return { ok: true, skillId: picked.id, skillName: picked.name };
+  }
+
+  claimSkillUpgradeChoice(skillId: string): UpgradeSkillResult {
+    if (this.pendingSkillChoices <= 0) {
+      return {
+        ok: false,
+        reason: 'not_unlocked',
+        skillId,
+        previousRank: 0,
+        newRank: 0,
+        skillLevels: { ...this.skillLevels },
+      };
+    }
+
+    const res = upgradeExistingSkill({
+      skillId,
+      unlockedSkills: this.unlockedSkills,
+      skillLevels: this.skillLevels,
+    });
+    if (!res.ok) return res;
+
+    this.skillLevels = res.skillLevels;
+    this.pendingSkillChoices = Math.max(0, this.pendingSkillChoices - 1);
+    if (this.pendingSkillChoices === 0 || !this.hasAnyAvailableSkillChoice()) {
+      this.pendingSkillChoices = 0;
+      this.levelUpChoiceOpen = false;
+    }
+
+    const skill = getSkillById(skillId);
+    if (skill) {
+      this.levelUpBannerTimer = 2.8;
+      this.levelUpBannerSkill = `Nâng cấp: ${skill.name} (Cấp ${res.newRank})`;
+      this.particles.spawnBurst(
+        this.player.x,
+        this.player.y - 10,
+        skill.visual.secondaryColor,
+        16
+      );
+      this.combatFx.spawnText(
+        this.player.x,
+        this.player.y - 32,
+        `${skill.name} C${res.newRank}`,
+        '#ffd859'
+      );
+      this.sound.playLevelUp();
+    }
+
+    this.saveProgress();
+    this.emitHudSnapshot(true);
+    return res;
+  }
+
+  /**
+   * Future boss event hook: reveals the Storm Bearer when the Eye of the Storm Boss Event starts.
+   */
+  triggerEyeOfStormEvent(): void {
+    if (this.hasStormAuthority) {
+      this.stormRevealed = true;
+      this.emitHudSnapshot(true);
+    }
+  }
+
+  castSkillSlot(slotIndex: number): boolean {
+    if (this.gameState !== 'playing' || this.player.hp <= 0) return false;
+    const capacity = getMaxSkillSlots(this.hasStormAuthority);
+    if (slotIndex < 0 || slotIndex >= capacity) return false;
+
+    const skillId = this.equippedSkills[slotIndex];
+    if (!skillId) return false;
+
+    const skill = getSkillById(skillId);
+    if (!skill || !canUseSkill(skill, this.hasStormAuthority)) return false;
+    if (!isSkillReady(this.skillCooldowns, skill.id)) return false;
+
+    this.sound.playSkillCast(skill.season);
+
+    const rank = getSkillLevel(this.skillLevels, skill.id);
+    const effectiveSkill = getEffectiveSkillDefinition(skill, rank);
+    const aimAngle = facingToAngle(this.player.facing);
+    const res = this.skillRuntime.executeSkill(
+      skill,
+      this.player,
+      aimAngle,
+      this.chunks.monsters,
+      this.chunks,
+      this.camera,
+      this.combatFx,
+      {
+        onHitParticles: (x, y, color, count) =>
+          this.particles.spawnBurst(x, y, color, count),
+        onHitConnect: (killed, _gained, killedMonster) => {
+          if (killed) {
+            this.sound.playKill();
+            if (killedMonster) {
+              this.chunks.markMonsterDefeated(
+                killedMonster,
+                !isEyeOfStormBossId(killedMonster.id)
+              );
+            }
+            this.saveProgress();
+          } else {
+            this.sound.playHit();
+          }
+        },
+        onLevelUp: (newLevel, levelsGained) => {
+          this.handleLevelUp(newLevel, levelsGained);
+        },
+      },
+      { skillLevel: rank }
+    );
+
+    startSkillCooldown(
+      this.skillCooldowns,
+      skill,
+      res.cooldownOverride,
+      effectiveSkill.cooldown
+    );
+    if (res.hitstop > 0) {
+      this.hitstopTimer = res.hitstop;
+    }
+    this.emitHudSnapshot(true);
+    return true;
   }
 
   toggleMute(): void {
@@ -283,6 +696,53 @@ export class GameEngine {
     }
 
     this.player.attackBufferTimer = 0.14;
+  }
+
+  tryEnterNearbyGate(): boolean {
+    if (this.gameState !== 'playing' || this.gateCooldownTimer > 0) return false;
+    const gate = findNearestInteractableGate(
+      this.chunks.getWorldId(),
+      this.player.x,
+      this.player.y,
+      this.chunks.getSeed(),
+      this.runGateSalt
+    );
+    if (!gate) return false;
+    this.enterSeasonalGate(gate.targetWorld);
+    return true;
+  }
+
+  enterSeasonalGate(targetWorld: SeasonWorldId): void {
+    const currentWorld = this.chunks.getWorldId();
+    if (currentWorld === targetWorld) return;
+
+    this.chunks.switchWorld(targetWorld, this.chunks.getSeed());
+    const spawn = this.chunks.getSpawnPoint();
+    this.player.x = spawn.x;
+    this.player.y = spawn.y;
+    this.player.facing = 'down';
+    this.player.isMoving = false;
+    this.player.walkPhase = 0;
+
+    this.gateCooldownTimer = 0.9;
+    this.gateTransitionTimer = 2.2;
+    this.gateTransitionLabel = WORLD_META[targetWorld].name;
+
+    this.chunks.updateAroundPosition(this.player.x, this.player.y);
+    this.particles.clear();
+    this.particles.spawnBurst(
+      this.player.x,
+      this.player.y - 6,
+      WORLD_META[targetWorld].accent,
+      18
+    );
+    this.combatFx.clear();
+    this.skillRuntime.clear();
+    this.minimap.invalidate();
+    snapCameraToTarget(this.camera, this.player.x, this.player.y);
+    this.sound.playSkillCast(targetWorld);
+    this.saveProgress();
+    this.emitHudSnapshot(true);
   }
 
   switchWorld(nextWorldId: SeasonWorldId): void {
@@ -311,8 +771,16 @@ export class GameEngine {
     this.chunks.updateAroundPosition(this.player.x, this.player.y);
     this.particles.clear();
     this.combatFx.clear();
+    this.skillRuntime.clear();
     this.minimap.invalidate();
     snapCameraToTarget(this.camera, this.player.x, this.player.y);
+    this.saveProgress();
+    this.emitHudSnapshot(true);
+  }
+
+  setGender(gender: PlayerGender): void {
+    if (this.player.gender === gender) return;
+    this.player.gender = gender;
     this.saveProgress();
     this.emitHudSnapshot(true);
   }
@@ -352,17 +820,24 @@ export class GameEngine {
     this.player.facing = 'down';
     this.player.isMoving = false;
     this.player.walkPhase = 0;
-    syncPlayerEvolutionStats(this.player, true);
+    syncPlayerEvolutionStats(this.player, true, this.hasStormAuthority);
     this.player.invulnTimer = 1.0;
     this.player.hitFlashTimer = 0;
     this.player.attackCooldown = 0;
     this.player.attackBufferTimer = 0;
+    this.player.shieldHp = 0;
+    this.player.shieldTimer = 0;
+    this.player.speedBuffPct = 0;
+    this.player.speedBuffTimer = 0;
+    this.player.combatTimer = 0;
     this.player.knockbackVx = 0;
     this.player.knockbackVy = 0;
 
     this.pendingGameOverTimer = 0;
     this.hitstopTimer = 0;
     this.combatFx.clear();
+    this.skillRuntime.clear();
+    resetAllCooldowns(this.skillCooldowns);
     this.particles.clear();
     this.chunks.updateAroundPosition(this.player.x, this.player.y);
     snapCameraToTarget(this.camera, this.player.x, this.player.y);
@@ -380,6 +855,8 @@ export class GameEngine {
     this.storage.clear();
     this.syncVersion = 0;
     this.savedPoses.clear();
+    this.runGateSalt = createRandomGateSalt();
+    this.chunks.setGateSalt(this.runGateSalt);
     this.chunks.clearDefeatedHistory();
     this.chunks.switchWorld(this.chunks.getWorldId(), this.chunks.getSeed());
     const spawn = this.chunks.getSpawnPoint();
@@ -394,12 +871,26 @@ export class GameEngine {
     this.player.powerPoints = 0;
     this.player.kills = 0;
     this.player.maxHp = PLAYER_MAX_HP;
-    syncPlayerEvolutionStats(this.player, true);
+    syncPlayerEvolutionStats(this.player, true, this.hasStormAuthority);
+    this.unlockedSkills = createInitialUnlockedSkills(this.hasStormAuthority);
+    this.equippedSkills = createInitialLoadout(
+      this.hasStormAuthority,
+      this.unlockedSkills
+    );
+    this.skillLevels = {};
+    this.pendingSkillChoices = 0;
+    this.levelUpChoiceOpen = false;
+    resetAllCooldowns(this.skillCooldowns);
     this.player.levelUpEffectTimer = 0;
     this.player.invulnTimer = 0;
     this.player.hitFlashTimer = 0;
     this.player.attackCooldown = 0;
     this.player.attackBufferTimer = 0;
+    this.player.shieldHp = 0;
+    this.player.shieldTimer = 0;
+    this.player.speedBuffPct = 0;
+    this.player.speedBuffTimer = 0;
+    this.player.combatTimer = 0;
     this.player.knockbackVx = 0;
     this.player.knockbackVy = 0;
 
@@ -407,8 +898,13 @@ export class GameEngine {
     this.levelUpBannerTimer = 0;
     this.levelUpBannerLevel = null;
     this.levelUpBannerStage = '';
+    this.levelUpBannerSkill = null;
+    this.gateCooldownTimer = 0;
+    this.gateTransitionTimer = 0;
+    this.gateTransitionLabel = null;
     this.hitstopTimer = 0;
     this.combatFx.clear();
+    this.skillRuntime.clear();
     this.particles.clear();
     this.chunks.updateAroundPosition(this.player.x, this.player.y);
     snapCameraToTarget(this.camera, this.player.x, this.player.y);
@@ -425,6 +921,8 @@ export class GameEngine {
     this.player.facing = 'down';
     this.player.isMoving = false;
     this.player.walkPhase = 0;
+    this.wasInEyeOfStorm = false;
+    this.eyeBannerTimer = 0;
     this.chunks.updateAroundPosition(this.player.x, this.player.y);
     snapCameraToTarget(this.camera, this.player.x, this.player.y);
     this.minimap.invalidate();
@@ -432,6 +930,44 @@ export class GameEngine {
     this.saveProgress();
     this.setGameState('playing');
     this.emitHudSnapshot(true);
+  }
+
+  teleportToTile(tx: number, ty: number): void {
+    this.player.x = (tx + 0.5) * this.chunks.tileSize;
+    this.player.y = (ty + 0.5) * this.chunks.tileSize;
+    this.player.facing = 'right';
+    this.player.isMoving = false;
+    this.player.walkPhase = 0;
+    this.player.knockbackVx = 0;
+    this.player.knockbackVy = 0;
+
+    this.chunks.updateAroundPosition(this.player.x, this.player.y);
+    this.particles.clear();
+    this.combatFx.clear();
+    this.skillRuntime.clear();
+    this.minimap.invalidate();
+    snapCameraToTarget(this.camera, this.player.x, this.player.y);
+
+    const tileX = Math.floor(this.player.x / this.chunks.tileSize);
+    const tileY = Math.floor(this.player.y / this.chunks.tileSize);
+    const inEye = isInsideEyeOfStormZone(tileX, tileY);
+    if (inEye && !this.wasInEyeOfStorm) {
+      this.eyeBannerTimer = 3.6;
+      this.triggerEyeOfStormEvent();
+      this.sound.playSkillCast('storm');
+      this.particles.spawnBurst(this.player.x, this.player.y - 8, '#c985ff', 22);
+    }
+    this.wasInEyeOfStorm = inEye;
+
+    this.input.clearAll();
+    this.saveProgress();
+    this.setGameState('playing');
+    this.mainCanvas.focus();
+    this.emitHudSnapshot(true);
+  }
+
+  approachEyeOfStorm(): void {
+    this.teleportToTile(EYE_OF_STORM_APPROACH_TILE_X, EYE_OF_STORM_APPROACH_TILE_Y);
   }
 
   returnToTitle(): void {
@@ -465,6 +1001,12 @@ export class GameEngine {
       return;
     }
 
+    if (this.collectionOpen || this.levelUpChoiceOpen) {
+      return;
+    }
+
+    tickCooldowns(this.skillCooldowns, dt);
+
     // Delayed defeat transition beat
     if (this.pendingGameOverTimer > 0) {
       this.pendingGameOverTimer -= dt;
@@ -489,11 +1031,51 @@ export class GameEngine {
       if (this.levelUpBannerTimer <= 0) {
         this.levelUpBannerLevel = null;
         this.levelUpBannerStage = '';
+        this.levelUpBannerSkill = null;
       }
+    }
+
+    if (this.gateCooldownTimer > 0) {
+      this.gateCooldownTimer = Math.max(0, this.gateCooldownTimer - dt);
+    }
+    if (this.gateTransitionTimer > 0) {
+      this.gateTransitionTimer = Math.max(0, this.gateTransitionTimer - dt);
+      if (this.gateTransitionTimer <= 0) {
+        this.gateTransitionLabel = null;
+      }
+    }
+
+    if (this.eyeBannerTimer > 0) {
+      this.eyeBannerTimer = Math.max(0, this.eyeBannerTimer - dt);
     }
 
     const axis = this.input.getMoveAxis();
     updatePlayer(this.player, axis.x, axis.y, dt, this.chunks);
+
+    const curTileX = Math.floor(this.player.x / this.chunks.tileSize);
+    const curTileY = Math.floor(this.player.y / this.chunks.tileSize);
+    const nowInEye = isInsideEyeOfStormZone(curTileX, curTileY);
+    if (nowInEye && !this.wasInEyeOfStorm) {
+      this.eyeBannerTimer = 3.6;
+      this.triggerEyeOfStormEvent();
+      this.sound.playSkillCast('storm');
+      this.particles.spawnBurst(this.player.x, this.player.y - 8, '#c985ff', 20);
+    }
+    this.wasInEyeOfStorm = nowInEye;
+
+    if (this.gateCooldownTimer <= 0) {
+      const triggeredGate = findTriggeredGate(
+        this.chunks.getWorldId(),
+        this.player.x,
+        this.player.y,
+        this.chunks.getSeed(),
+        this.runGateSalt
+      );
+      if (triggeredGate) {
+        this.enterSeasonalGate(triggeredGate.targetWorld);
+        return;
+      }
+    }
 
     // Buffered normal attack execution
     if (this.player.attackBufferTimer > 0 && this.player.attackCooldown <= 0) {
@@ -517,18 +1099,18 @@ export class GameEngine {
             if (killed) {
               this.sound.playKill();
               if (killedMonster) {
-                this.chunks.markMonsterDefeated(killedMonster);
+                this.chunks.markMonsterDefeated(
+                  killedMonster,
+                  !isEyeOfStormBossId(killedMonster.id)
+                );
               }
               this.saveProgress();
             } else {
               this.sound.playHit();
             }
           },
-          onLevelUp: (newLevel) => {
-            this.sound.playLevelUp();
-            this.levelUpBannerTimer = 2.6;
-            this.levelUpBannerLevel = newLevel;
-            this.levelUpBannerStage = this.player.evolutionLabel;
+          onLevelUp: (newLevel, levelsGained) => {
+            this.handleLevelUp(newLevel, levelsGained);
           },
         }
       );
@@ -538,6 +1120,15 @@ export class GameEngine {
     }
 
     this.chunks.updateAroundPosition(this.player.x, this.player.y);
+    const respawned = this.chunks.updateMonsterRespawns(
+      dt,
+      this.player.x,
+      this.player.y
+    );
+    for (let i = 0; i < respawned.length; i++) {
+      const rm = respawned[i];
+      this.particles.spawnBurst(rm.x, rm.y - 6, '#d9cbb0', 6);
+    }
 
     // Update monster AI & attacks
     updateMonsters(this.chunks.monsters, this.player, this.chunks, dt, {
@@ -585,7 +1176,16 @@ export class GameEngine {
         this.sound.playTeleport();
       },
       onMonsterSkill: (monster, skill) => {
-        if (skill === 'shockwave') {
+        if (skill === 'rally') {
+          this.particles.spawnBurst(monster.x, monster.y - 6, '#c985ff', 22);
+          this.combatFx.spawnText(
+            monster.x,
+            monster.y - monster.spriteSize - 8,
+            'HIỆU LỆNH MẮT BÃO',
+            '#ffd859'
+          );
+          this.camera.shakeTrauma = Math.min(1, this.camera.shakeTrauma + 0.3);
+        } else if (skill === 'shockwave') {
           const rankBoost = Math.max(0, monster.tierRank - 5);
           this.particles.spawnBurst(
             monster.x,
@@ -600,9 +1200,38 @@ export class GameEngine {
         this.sound.playSkill();
       },
       onMonsterRemoved: (monster) => {
-        this.chunks.markMonsterDefeated(monster);
+        this.chunks.markMonsterDefeated(monster, !isEyeOfStormBossId(monster.id));
       },
     });
+
+    this.skillRuntime.update(
+      dt,
+      this.player,
+      this.chunks.monsters,
+      this.chunks,
+      this.combatFx,
+      {
+        onHitParticles: (x, y, color, count) =>
+          this.particles.spawnBurst(x, y, color, count),
+        onHitConnect: (killed, _gained, killedMonster) => {
+          if (killed) {
+            this.sound.playKill();
+            if (killedMonster) {
+              this.chunks.markMonsterDefeated(
+                killedMonster,
+                !isEyeOfStormBossId(killedMonster.id)
+              );
+            }
+            this.saveProgress();
+          } else {
+            this.sound.playHit();
+          }
+        },
+        onLevelUp: (newLevel, levelsGained) => {
+          this.handleLevelUp(newLevel, levelsGained);
+        },
+      }
+    );
 
     this.combatFx.update(dt, this.player, this.chunks, this.camera, {
       onHitParticles: (x, y, color, count) =>
@@ -630,7 +1259,9 @@ export class GameEngine {
       this.player,
       this.particles,
       this.combatFx,
-      this.elapsedSec
+      this.elapsedSec,
+      this.skillRuntime,
+      this.stormRevealed
     );
 
     if (this.minimapCtx && this.gameState !== 'title') {
@@ -662,16 +1293,62 @@ export class GameEngine {
       : getPointsForNextLevel(this.player.level);
     const defensePct = Math.round(this.player.defenseReduction * 100);
 
-    const key = `${this.gameState}|${worldId}|${biome}|${tileX}|${tileY}|${chunkX}|${chunkY}|${loadedChunks}|${hp}|${this.player.maxHp}|${this.player.level}|${this.player.levelPoints}|${this.player.powerPoints}|${this.player.kills}|${atk}|${this.levelUpBannerLevel ?? 0}|${muted}|${this.player.facing}|${this.player.isMoving}`;
+    const maxSkillSlots = getMaxSkillSlots(this.hasStormAuthority);
+    const inCombat = this.isInCombat();
+    const shieldHp = Math.round(this.player.shieldHp);
+    const nearbyGate =
+      this.gameState === 'playing'
+        ? findNearestInteractableGate(
+            worldId,
+            this.player.x,
+            this.player.y,
+            seed,
+            this.runGateSalt
+          )
+        : null;
+    const cdKey = this.equippedSkills
+      .map((id) =>
+        id ? `${id}:${Math.ceil((this.skillCooldowns[id] ?? 0) * 10)}` : '-'
+      )
+      .join(',');
+    const unlockKey = this.unlockedSkills.join(',');
+    const levelKey = this.unlockedSkills
+      .map((id) => `${id}:${getSkillLevel(this.skillLevels, id)}`)
+      .join(',');
+
+    const inEyeOfStorm = isInsideEyeOfStormZone(tileX, tileY);
+    const compass = getEyeOfStormCompassDirection(tileX, tileY);
+    const overlord = inEyeOfStorm
+      ? this.chunks.monsters.find((m) => !m.dead && m.species === 'storm_overlord')
+      : undefined;
+    const eyeOfStormBoss =
+      inEyeOfStorm && overlord
+        ? {
+            name: MONSTER_SPECIES[overlord.species].name,
+            title: 'Chúa Tể Các Boss Cấp Cao',
+            hp: Math.max(0, Math.round(overlord.hp)),
+            maxHp: overlord.maxHp,
+            tierLabel: `${MONSTER_TIERS[overlord.tier].label} (${MONSTER_TIERS[overlord.tier].roman})`,
+          }
+        : null;
+    const eyeBannerActive = inEyeOfStorm && this.eyeBannerTimer > 0;
+
+    const key = `${this.gameState}|${this.player.gender}|${worldId}|${biome}|${tileX}|${tileY}|${chunkX}|${chunkY}|${loadedChunks}|${hp}|${this.player.maxHp}|${this.player.level}|${this.player.levelPoints}|${this.player.powerPoints}|${this.player.kills}|${atk}|${this.levelUpBannerLevel ?? 0}|${this.levelUpBannerSkill ?? ''}|${muted}|${this.player.facing}|${this.player.isMoving}|${inCombat}|${shieldHp}|${this.stormRevealed}|${nearbyGate?.targetWorld ?? ''}|${this.gateTransitionLabel ?? ''}|${this.pendingSkillChoices}|${unlockKey}|${levelKey}|${cdKey}|${inEyeOfStorm}|${compass.distanceTiles}|${compass.arrow}|${eyeOfStormBoss?.hp ?? -1}|${eyeBannerActive}`;
 
     if (!force && key === this.lastSnapshotKey) return;
     this.lastSnapshotKey = key;
 
+    const cooldownSnapshot: Record<string, number> = {};
+    for (const [id, rem] of Object.entries(this.skillCooldowns)) {
+      cooldownSnapshot[id] = Number(rem.toFixed(1));
+    }
+
     this.listeners.onHudUpdate({
       gameState: this.gameState,
+      gender: this.player.gender,
       worldId,
       worldLabel: WORLD_META[worldId].name,
-      biomeLabel: BIOME_LABELS[biome],
+      biomeLabel: inEyeOfStorm ? 'Mắt Bão' : BIOME_LABELS[biome],
       tileX,
       tileY,
       chunkX,
@@ -684,7 +1361,7 @@ export class GameEngine {
       maxHp: this.player.maxHp,
       level: this.player.level,
       levelPoints: this.player.levelPoints,
-      nextLevelPoints,
+      nextLevelPoints: nextLevelPoints,
       isMaxLevel,
       powerPoints: this.player.powerPoints,
       attackDamage: atk,
@@ -693,8 +1370,34 @@ export class GameEngine {
       evolutionLabel: this.player.evolutionLabel,
       levelUpBannerLevel: this.levelUpBannerLevel,
       levelUpBannerStage: this.levelUpBannerStage,
+      levelUpBannerSkill: this.levelUpBannerSkill,
       kills: this.player.kills,
       muted,
+      hasStormAuthority: this.hasStormAuthority,
+      stormRevealed: this.stormRevealed,
+      inCombat,
+      maxSkillSlots,
+      unlockedSkills: [...this.unlockedSkills],
+      equippedSkills: [...this.equippedSkills],
+      skillLevels: { ...this.skillLevels },
+      pendingSkillChoices: this.pendingSkillChoices,
+      skillCooldowns: cooldownSnapshot,
+      shieldHp,
+      nearbyGate: nearbyGate
+        ? {
+            targetWorld: nearbyGate.targetWorld,
+            label: nearbyGate.label,
+            targetWorldName: nearbyGate.targetWorldName,
+            accent: nearbyGate.accent,
+          }
+        : null,
+      gateTransitionLabel: eyeBannerActive
+        ? 'Mắt Bão (10k, 10k) · Thống Lĩnh Thức Tỉnh'
+        : this.gateTransitionLabel,
+      inEyeOfStorm,
+      eyeOfStormDistanceTiles: compass.distanceTiles,
+      eyeOfStormDirection: compass.arrow,
+      eyeOfStormBoss,
     });
   }
 }

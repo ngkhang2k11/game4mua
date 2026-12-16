@@ -70,7 +70,22 @@ export function damagePlayer(
     Math.round(rawDamage * (1 - player.defenseReduction))
   );
 
-  player.hp = Math.max(0, player.hp - mitigatedDamage);
+  player.combatTimer = 5.0;
+
+  let hpDamage = mitigatedDamage;
+  if (player.shieldHp > 0 && player.shieldTimer > 0) {
+    const absorbed = Math.min(player.shieldHp, hpDamage);
+    player.shieldHp -= absorbed;
+    hpDamage -= absorbed;
+    if (player.shieldHp <= 0) {
+      player.shieldTimer = 0;
+    }
+    if (fx && absorbed > 0) {
+      fx.spawnText(player.x, player.y - 30, `CHẮN -${absorbed}`, '#8de2ff');
+    }
+  }
+
+  player.hp = Math.max(0, player.hp - hpDamage);
   player.invulnTimer = PLAYER_INVULN_DURATION;
   player.hitFlashTimer = 0.14;
 
@@ -83,13 +98,144 @@ export function damagePlayer(
   if (camera) {
     camera.shakeTrauma = Math.min(1, camera.shakeTrauma + 0.42);
   }
-  if (fx) {
-    fx.spawnText(player.x, player.y - 24, `-${mitigatedDamage}`, '#ff5c6c');
+  if (fx && hpDamage > 0) {
+    fx.spawnText(player.x, player.y - 24, `-${hpDamage}`, '#ff5c6c');
   }
   callbacks.onHitParticles?.(player.x, player.y - 8, '#ff5c6c', 10);
   callbacks.onPlayerHurt?.(player.hp <= 0);
 
   return true;
+}
+
+export function applyDamageToMonster(
+  player: PlayerState,
+  m: MonsterEntity,
+  damage: number,
+  pushDirX: number,
+  pushDirY: number,
+  knockbackForce: number,
+  fx: CombatFxPool | null,
+  callbacks: CombatCallbacks = {},
+  options: {
+    textColor?: string;
+    particleColor?: string;
+    slowPct?: number;
+    slowDuration?: number;
+    stunDuration?: number;
+  } = {}
+): { killed: boolean; levelsGained: number; actualDamage: number } {
+  if (m.dead || m.rewardClaimed) {
+    return { killed: false, levelsGained: 0, actualDamage: 0 };
+  }
+
+  const safeDamage = Math.max(1, Math.round(damage));
+  const actualDamage = Math.min(m.hp, safeDamage);
+  m.hp = Math.max(0, m.hp - safeDamage);
+  m.hitFlashTimer = 0.09;
+  player.combatTimer = 5.0;
+
+  if (options.slowPct && options.slowDuration) {
+    m.slowPct = Math.max(m.slowPct, options.slowPct);
+    m.slowTimer = Math.max(m.slowTimer, options.slowDuration);
+  }
+  if (options.stunDuration && m.tierRank < 7) {
+    const stunScale = m.tierRank >= 5 ? 0.5 : 1;
+    m.stunTimer = Math.max(m.stunTimer, options.stunDuration * stunScale);
+  }
+
+  if (knockbackForce !== 0) {
+    const poiseFactor =
+      m.tierRank >= 5 &&
+      (m.aiState === 'skill_windup' ||
+        m.aiState === 'heal' ||
+        m.aiState === 'teleport_out' ||
+        m.aiState === 'teleport_in')
+        ? 0.15
+        : 1 - m.knockbackResist;
+    m.knockbackVx = pushDirX * knockbackForce * poiseFactor;
+    m.knockbackVy = pushDirY * knockbackForce * poiseFactor;
+  }
+
+  if (fx) {
+    fx.spawnText(
+      m.x,
+      m.y - m.spriteSize * 0.8,
+      `-${safeDamage}`,
+      options.textColor ?? '#ffe896'
+    );
+  }
+  callbacks.onHitParticles?.(
+    m.x,
+    m.y - 8,
+    options.particleColor ?? '#fff2b8',
+    8
+  );
+
+  if (m.hp <= 0 && !m.rewardClaimed) {
+    m.dead = true;
+    m.rewardClaimed = true;
+    m.koTimer = 0.34;
+
+    const effectiveReward = computeMonsterPowerReward(
+      m.powerReward,
+      m.tier,
+      player.level
+    );
+    const award = applyPowerPointsGain(
+      {
+        level: player.level,
+        levelPoints: player.levelPoints,
+        totalPowerPoints: player.powerPoints,
+      },
+      effectiveReward
+    );
+
+    player.level = award.next.level;
+    player.levelPoints = award.next.levelPoints;
+    player.powerPoints = award.next.totalPowerPoints;
+    player.kills += 1;
+
+    if (fx) {
+      fx.spawnText(
+        m.x,
+        m.y - m.spriteSize - 8,
+        `+${effectiveReward} SM`,
+        '#7cf29c'
+      );
+    }
+    callbacks.onHitParticles?.(m.x, m.y - 10, '#7cf29c', 14);
+    callbacks.onHitConnect?.(true, effectiveReward, m);
+
+    if (award.levelsGained > 0) {
+      syncPlayerEvolutionStats(player, true, player.skillSlotCapacity >= 6);
+      player.levelUpEffectTimer = 1.35;
+      if (fx) {
+        fx.spawnText(
+          player.x,
+          player.y - 36,
+          `THĂNG CẤP ${player.level}!`,
+          '#ffd859'
+        );
+      }
+      callbacks.onHitParticles?.(player.x, player.y - 12, '#ffd859', 22);
+      callbacks.onLevelUp?.(player.level, award.levelsGained);
+    }
+
+    return {
+      killed: true,
+      levelsGained: award.levelsGained,
+      actualDamage,
+    };
+  }
+
+  if (m.hp > 0) {
+    if (m.aiState === 'idle' || m.aiState === 'patrol' || m.aiState === 'return') {
+      m.aiState = 'chase';
+    }
+    callbacks.onHitConnect?.(false, 0);
+  }
+
+  return { killed: false, levelsGained: 0, actualDamage };
 }
 
 export function executePlayerNormalAttack(
@@ -139,6 +285,7 @@ export function executePlayerNormalAttack(
     }
 
     hitCount++;
+    player.combatTimer = 5.0;
     m.hp = Math.max(0, m.hp - dmg);
     m.hitFlashTimer = 0.09;
 
@@ -197,7 +344,7 @@ export function executePlayerNormalAttack(
 
       if (award.levelsGained > 0) {
         totalLevelsGained += award.levelsGained;
-        syncPlayerEvolutionStats(player, true);
+        syncPlayerEvolutionStats(player, true, player.skillSlotCapacity >= 6);
         player.levelUpEffectTimer = 1.35;
         if (fx) {
           fx.spawnText(

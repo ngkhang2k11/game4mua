@@ -11,13 +11,18 @@ import {
 import { normalizeVector } from './math';
 import type {
   CardinalDirection,
+  PlayerGender,
   PlayerState,
   Vector2,
   WorldQueryProvider,
 } from './types';
 
-export function createPlayer(spawn: Vector2): PlayerState {
+export function createPlayer(
+  spawn: Vector2,
+  gender: PlayerGender = 'male'
+): PlayerState {
   return {
+    gender,
     x: spawn.x,
     y: spawn.y,
     vx: 0,
@@ -41,12 +46,17 @@ export function createPlayer(spawn: Vector2): PlayerState {
     evolutionStage: 0,
     evolutionLabel: 'Tân Binh',
     skillPowerBonus: 1,
-    skillSlotCapacity: 1,
+    skillSlotCapacity: 4,
     levelUpEffectTimer: 0,
     invulnTimer: 0,
     hitFlashTimer: 0,
     attackCooldown: 0,
     attackBufferTimer: 0,
+    shieldHp: 0,
+    shieldTimer: 0,
+    speedBuffPct: 0,
+    speedBuffTimer: 0,
+    combatTimer: 0,
     knockbackVx: 0,
     knockbackVy: 0,
   };
@@ -91,6 +101,21 @@ export function updatePlayer(
   if (player.attackBufferTimer > 0) {
     player.attackBufferTimer = Math.max(0, player.attackBufferTimer - dt);
   }
+  if (player.shieldTimer > 0) {
+    player.shieldTimer = Math.max(0, player.shieldTimer - dt);
+    if (player.shieldTimer <= 0) {
+      player.shieldHp = 0;
+    }
+  }
+  if (player.speedBuffTimer > 0) {
+    player.speedBuffTimer = Math.max(0, player.speedBuffTimer - dt);
+    if (player.speedBuffTimer <= 0) {
+      player.speedBuffPct = 0;
+    }
+  }
+  if (player.combatTimer > 0) {
+    player.combatTimer = Math.max(0, player.combatTimer - dt);
+  }
 
   // Apply knockback safely
   if (Math.hypot(player.knockbackVx, player.knockbackVy) > 2) {
@@ -101,7 +126,8 @@ export function updatePlayer(
       player.hitboxHeight,
       player.knockbackVx * dt,
       player.knockbackVy * dt,
-      world
+      world,
+      false
     );
     player.x = kb.x;
     player.y = kb.y;
@@ -116,8 +142,9 @@ export function updatePlayer(
   const dir = normalizeVector(inputX, inputY);
   const moving = dir.x !== 0 || dir.y !== 0;
 
-  player.vx = dir.x * player.speed;
-  player.vy = dir.y * player.speed;
+  const effectiveSpeed = player.speed * (1 + Math.max(0, player.speedBuffPct));
+  player.vx = dir.x * effectiveSpeed;
+  player.vy = dir.y * effectiveSpeed;
   player.isMoving = moving;
 
   if (!moving) {
@@ -137,7 +164,8 @@ export function updatePlayer(
     player.hitboxHeight,
     player.vx * dt,
     player.vy * dt,
-    world
+    world,
+    false
   );
 
   player.x = nextPos.x;

@@ -50,10 +50,12 @@ function steerMove(
   dt: number,
   world: WorldQueryProvider
 ): number {
+  const slowFactor = m.slowTimer > 0 ? Math.max(0.25, 1 - m.slowPct) : 1;
+  const effectiveSpeed = speed * slowFactor;
   const prevX = m.x;
   const prevY = m.y;
-  const dx = dirX * speed * dt;
-  const dy = dirY * speed * dt;
+  const dx = dirX * effectiveSpeed * dt;
+  const dy = dirY * effectiveSpeed * dt;
 
   const next = moveWithCollision(
     m.x,
@@ -134,10 +136,28 @@ function findSafeTeleportPosition(
 function triggerEliteSkillCast(
   m: MonsterEntity,
   specColor: string,
+  allMonsters: readonly MonsterEntity[],
   callbacks: MonsterAiCallbacks
 ): void {
-  const rankBoost = Math.max(0, m.tierRank - 5); // 0=high, 1=very_high, 2=extreme
+  const rankBoost = Math.max(0, m.tierRank - 5); // 0=high, 1=very_high, 2=extreme, 3=overlord
   const skill = m.activeSkillKind;
+
+  if (skill === 'rally') {
+    const shockRadius = 96;
+    callbacks.onMeleeStrike(m, shockRadius, 1.25);
+    for (let j = 0; j < allMonsters.length; j++) {
+      const ally = allMonsters[j];
+      if (ally === m || ally.dead || ally.tierRank < 5) continue;
+      if (Math.hypot(ally.x - m.x, ally.y - m.y) <= 420) {
+        const healAmt = Math.max(100, Math.round(ally.maxHp * 0.05));
+        ally.hp = Math.min(ally.maxHp, ally.hp + healAmt);
+        ally.skillCooldownTimer = Math.max(0, ally.skillCooldownTimer - 1.5);
+        ally.hitFlashTimer = 0.14;
+      }
+    }
+    callbacks.onMonsterSkill?.(m, 'rally');
+    return;
+  }
 
   if (skill === 'shockwave') {
     const shockRadius = 74 + rankBoost * 12;
@@ -147,7 +167,7 @@ function triggerEliteSkillCast(
   }
 
   if (skill === 'barrage') {
-    const count = 5 + rankBoost * 2; // 5, 7, 9 projectiles
+    const count = 5 + rankBoost * 2; // 5, 7, 9, 11 projectiles
     const spread = 1.15;
     const baseAng = Math.atan2(m.chargeDirY, m.chargeDirX);
     const pSpeed = 225 + rankBoost * 22;
@@ -171,7 +191,7 @@ function triggerEliteSkillCast(
   }
 
   if (skill === 'nova') {
-    const count = 8 + rankBoost * 2; // 8, 10, 12 projectiles
+    const count = 8 + rankBoost * 2; // 8, 10, 12, 14 projectiles
     const pSpeed = 190 + rankBoost * 18;
     const dmg = Math.round(m.damage * 0.82);
 
@@ -216,6 +236,13 @@ export function updateMonsters(
     const m = monsters[i];
 
     if (m.hitFlashTimer > 0) m.hitFlashTimer = Math.max(0, m.hitFlashTimer - dt);
+    if (m.slowTimer > 0) {
+      m.slowTimer = Math.max(0, m.slowTimer - dt);
+      if (m.slowTimer <= 0) m.slowPct = 0;
+    }
+    if (m.stunTimer > 0) {
+      m.stunTimer = Math.max(0, m.stunTimer - dt);
+    }
     if (m.attackCooldownTimer > 0) {
       m.attackCooldownTimer = Math.max(0, m.attackCooldownTimer - dt);
     }
@@ -258,6 +285,13 @@ export function updateMonsters(
         callbacks.onMonsterRemoved(m);
         monsters.splice(i, 1);
       }
+      continue;
+    }
+
+    if (m.stunTimer > 0) {
+      m.vx = 0;
+      m.vy = 0;
+      m.walkPhase = 0;
       continue;
     }
 
@@ -418,14 +452,26 @@ export function updateMonsters(
             }
           }
 
-          // 4. Special skill windup (barrage, nova, shockwave)
+          // 4. Special skill windup (barrage, nova, shockwave, overlord rally)
           if (
             m.skillCooldownTimer <= 0 &&
             distToPlayer <= Math.max(m.attackRange + 36, 178) &&
             activeAttackTokens < MAX_CONCURRENT_ATTACKERS + 1
           ) {
             activeAttackTokens++;
-            if (distToPlayer <= 72) {
+            if (
+              m.tierRank >= 8 &&
+              monsters.some(
+                (ally) =>
+                  ally !== m &&
+                  !ally.dead &&
+                  ally.tierRank >= 5 &&
+                  Math.hypot(ally.x - m.x, ally.y - m.y) <= 420 &&
+                  (ally.hp < ally.maxHp * 0.95 || ally.skillCooldownTimer > 1.2)
+              )
+            ) {
+              m.activeSkillKind = 'rally';
+            } else if (distToPlayer <= 72) {
               m.activeSkillKind =
                 m.behavior === 'skirmisher'
                   ? 'nova'
@@ -436,7 +482,7 @@ export function updateMonsters(
               m.activeSkillKind = 'barrage';
             }
             m.aiState = 'skill_windup';
-            m.stateTimer = m.tierRank === 7 ? 0.44 : m.tierRank === 6 ? 0.5 : 0.56;
+            m.stateTimer = m.tierRank >= 7 ? 0.44 : m.tierRank === 6 ? 0.5 : 0.56;
             m.skillCooldownTimer =
               m.tierRank === 5 ? 4.4 : m.tierRank === 6 ? 3.8 : 3.1;
             m.chargeDirX = dir.x;
@@ -699,7 +745,7 @@ export function updateMonsters(
         }
 
         if (m.stateTimer <= 0) {
-          triggerEliteSkillCast(m, skillColor, callbacks);
+          triggerEliteSkillCast(m, skillColor, monsters, callbacks);
           m.aiState = 'skill_cast';
           m.stateTimer = 0.22;
         }

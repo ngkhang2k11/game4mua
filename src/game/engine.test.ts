@@ -23,7 +23,11 @@ import {
   MONSTER_TIERS,
   WORLD_SPECIES_POOL,
 } from './monsters/catalog';
-import { createMonsterInstance } from './monsters/spawner';
+import {
+  createMonsterInstance,
+  getTierProbabilities,
+  pickTierForChunk,
+} from './monsters/spawner';
 import { createPlayer, updatePlayer } from './player';
 import {
   applyPowerPointsGain,
@@ -39,6 +43,17 @@ import {
   type PlayerProgressRecord,
   serializeProgressRecord,
 } from './storage';
+import {
+  EYE_OF_STORM_BOSS_ROSTER,
+  EYE_OF_STORM_TILE_X,
+  EYE_OF_STORM_TILE_Y,
+  EYE_OF_STORM_WORLD_X,
+  EYE_OF_STORM_WORLD_Y,
+  getEyeOfStormCompassDirection,
+  isEyeOfStormBossId,
+  isInsideEyeOfStormArena,
+  isInsideEyeOfStormZone,
+} from './worlds/eyeOfStorm';
 import { getWorldGenerator } from './worlds/registry';
 
 test('normalizeVector normalizes diagonal movement to unit length', () => {
@@ -622,6 +637,7 @@ test('decoupled progress storage round-trips progression and rejects malformed p
     updatedAt: 1700000000000,
     worldId: 'autumn',
     seed: 202604,
+    runGateSalt: 554433,
     level: 5,
     levelPoints: 42,
     totalPowerPoints: 620,
@@ -634,6 +650,11 @@ test('decoupled progress storage round-trips progression and rejects malformed p
       spring: { x: 120, y: -48, facing: 'right' },
       autumn: { x: 64, y: 96, facing: 'up' },
     },
+    skillLevels: {
+      spring_petal_crescent: 3,
+      summer_solar_lance: 2,
+    },
+    pendingSkillChoices: 1,
   };
 
   storage.save(record);
@@ -688,5 +709,204 @@ test('defeated monsters and player progression remain intact across chunk unload
     'Defeated monster must stay cleared after save/load restoration'
   );
 });
+
+test('higher monster tiers always spawn with strictly lower probability across all depths', () => {
+  for (const [cx, cy, isSpecial] of [
+    [0, 0, false],
+    [3, 4, false],
+    [10, 10, true],
+  ] as const) {
+    const probs = getTierProbabilities(cx, cy, isSpecial);
+    for (let i = 1; i < MONSTER_TIER_ORDER.length; i++) {
+      const prevTier = MONSTER_TIER_ORDER[i - 1];
+      const currTier = MONSTER_TIER_ORDER[i];
+      assert.ok(
+        probs[prevTier] > probs[currTier],
+        `Expected P(${prevTier}) > P(${currTier}) at (${cx},${cy}), got ${probs[prevTier]} vs ${probs[currTier]}`
+      );
+      assert.ok(probs[currTier] > 0);
+    }
+  }
+
+  // Empirical distribution across 5000 draws preserves descending order
+  const counts = Object.fromEntries(MONSTER_TIER_ORDER.map((t) => [t, 0])) as Record<
+    (typeof MONSTER_TIER_ORDER)[number],
+    number
+  >;
+  for (let i = 0; i < 5000; i++) {
+    const roll = (i + 0.5) / 5000;
+    const picked = pickTierForChunk(6, 6, roll, true);
+    counts[picked] += 1;
+  }
+  for (let i = 1; i < MONSTER_TIER_ORDER.length; i++) {
+    assert.ok(
+      counts[MONSTER_TIER_ORDER[i - 1]] > counts[MONSTER_TIER_ORDER[i]],
+      `Empirical count order broken at ${MONSTER_TIER_ORDER[i]}`
+    );
+  }
+});
+
+test('slain monsters respawn dynamically as fresh monsters while retiring their defeated source ID', () => {
+  const chunks = new ChunkManager('spring', 202604);
+  const spawn = chunks.getSpawnPoint();
+  chunks.updateAroundPosition(spawn.x, spawn.y);
+
+  const initialCount = chunks.monsters.length;
+  const victim = chunks.monsters[0];
+  assert.ok(victim);
+  const victimId = victim.id;
+
+  victim.dead = true;
+  victim.rewardClaimed = true;
+  chunks.markMonsterDefeated(victim, true, 2.0);
+  // Remove victim just like updateMonsters does after KO dissolve
+  chunks.monsters.splice(0, 1);
+
+  // Advance elapsed time past respawn delay
+  const newlySpawned = chunks.updateMonsterRespawns(4.0, spawn.x, spawn.y);
+  assert.equal(newlySpawned.length, 1);
+  assert.notEqual(newlySpawned[0].id, victimId);
+  assert.ok(newlySpawned[0].id.includes('_r1'));
+  assert.equal(chunks.monsters.length, initialCount);
+
+  // Replacement monster is on unobstructed terrain
+  assert.equal(
+    hasCollisionAt(
+      makeCenterHitbox(
+        newlySpawned[0].x,
+        newlySpawned[0].y,
+        newlySpawned[0].hitboxWidth,
+        newlySpawned[0].hitboxHeight
+      ),
+      chunks
+    ),
+    false
+  );
+
+  // Original victimId remains retired in defeatedByWorld
+  assert.ok(chunks.exportDefeatedByWorld().spring?.includes(victimId));
+});
+
+test('Eye of the Storm at (10000, 10000) builds walkable citadel with Overlord and 4 high-tier boss guards', () => {
+  const chunks = new ChunkManager('spring', 202604);
+  chunks.updateAroundPosition(EYE_OF_STORM_WORLD_X, EYE_OF_STORM_WORLD_Y);
+
+  assert.equal(isInsideEyeOfStormZone(EYE_OF_STORM_TILE_X, EYE_OF_STORM_TILE_Y), true);
+  assert.equal(isInsideEyeOfStormArena(EYE_OF_STORM_TILE_X, EYE_OF_STORM_TILE_Y), true);
+
+  // West cardinal corridor from approach (9982, 10000) straight into throne (10000, 10000) must be unobstructed
+  for (let tx = 9982; tx <= EYE_OF_STORM_TILE_X; tx++) {
+    const wx = (tx + 0.5) * TILE_SIZE;
+    const wy = (EYE_OF_STORM_TILE_Y + 0.5) * TILE_SIZE;
+    assert.equal(
+      hasCollisionAt(makeCenterHitbox(wx, wy, 12, 10), chunks),
+      false,
+      `West gate corridor blocked at tile (${tx}, ${EYE_OF_STORM_TILE_Y})`
+    );
+  }
+
+  // Overlord tier never spawns via random chunk tables
+  const randomProbs = getTierProbabilities(3, 4, true);
+  assert.equal(randomProbs.overlord, 0);
+
+  // Roster spawns Storm Overlord (tier VIII) + 4 high-tier boss guards inside Eye of the Storm
+  const overlord = chunks.monsters.find((m) => m.species === 'storm_overlord');
+  assert.ok(overlord, 'Storm Overlord must spawn at Eye of the Storm');
+  assert.equal(overlord.tier, 'overlord');
+  assert.equal(overlord.tierRank, 8);
+  assert.equal(isEyeOfStormBossId(overlord.id), true);
+
+  for (const spec of EYE_OF_STORM_BOSS_ROSTER) {
+    const found = chunks.monsters.find((m) => m.id === spec.id);
+    assert.ok(found, `Missing Eye boss ${spec.id}`);
+    assert.equal(found.species, spec.species);
+    assert.equal(found.tier, spec.tier);
+    assert.equal(
+      hasCollisionAt(
+        makeCenterHitbox(found.x, found.y, found.hitboxWidth, found.hitboxHeight),
+        chunks
+      ),
+      false,
+      `Eye boss ${spec.id} spawned inside obstacle`
+    );
+  }
+
+  // Compass check from origin
+  const compass = getEyeOfStormCompassDirection(0, 0);
+  assert.equal(compass.arrow, '↘');
+  assert.equal(compass.distanceTiles, 14142);
+});
+
+test('Storm Overlord commands and rallies high-tier bosses in Eye of the Storm', () => {
+  const chunks = new ChunkManager('spring', 202604);
+  chunks.updateAroundPosition(EYE_OF_STORM_WORLD_X, EYE_OF_STORM_WORLD_Y);
+
+  const overlord = chunks.monsters.find((m) => m.species === 'storm_overlord');
+  const guard = chunks.monsters.find((m) => m.id === 'eye_storm_guard_nw');
+  assert.ok(overlord && guard);
+
+  const player = createPlayer({
+    x: EYE_OF_STORM_WORLD_X - 70,
+    y: EYE_OF_STORM_WORLD_Y,
+  });
+
+  // Damage guard and set high cooldown so rally effect is observable
+  const damagedHp = Math.round(guard.maxHp * 0.7);
+  guard.hp = damagedHp;
+  guard.skillCooldownTimer = 5.0;
+
+  overlord.aiState = 'chase';
+  overlord.skillCooldownTimer = 0;
+
+  let sawRally = false;
+  for (let i = 0; i < 45; i++) {
+    updateMonsters([overlord, guard], player, chunks, 0.04, {
+      onMeleeStrike: () => {},
+      onFireProjectile: () => {},
+      onMonsterSkill: (_m, skill) => {
+        if (skill === 'rally') {
+          sawRally = true;
+        }
+      },
+      onMonsterRemoved: () => {},
+    });
+  }
+
+  assert.equal(sawRally, true, 'Storm Overlord should cast rally command skill');
+  assert.ok(guard.hp > damagedHp, 'Rally should heal nearby high-tier boss guard');
+});
+
+test('player gender selection defaults to male, supports female, and persists safely', () => {
+  const male = createPlayer({ x: 0, y: 0 });
+  const female = createPlayer({ x: 16, y: 16 }, 'female');
+  assert.equal(male.gender, 'male');
+  assert.equal(female.gender, 'female');
+
+  const storage = new InMemoryProgressAdapter();
+  const baseRecord: PlayerProgressRecord = {
+    schemaVersion: 1,
+    syncVersion: 1,
+    updatedAt: 1700000000000,
+    worldId: 'spring',
+    seed: 202604,
+    gender: 'female',
+    level: 1,
+    levelPoints: 0,
+    totalPowerPoints: 0,
+    kills: 0,
+    defeatedByWorld: {},
+    posesByWorld: {},
+  };
+  storage.save(baseRecord);
+  const loaded = storage.load();
+  assert.equal(loaded?.gender, 'female');
+
+  const invalidGenderRaw = JSON.stringify({ ...baseRecord, gender: 'invalid_x' });
+  const sanitized = deserializeProgressRecord(invalidGenderRaw);
+  assert.equal(sanitized?.gender, undefined);
+});
+
+
+
 
 

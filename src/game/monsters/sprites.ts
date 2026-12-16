@@ -237,6 +237,36 @@ function drawMonsterFrame(
       px(9, 12 + (frame === 0 ? -1 : 0), '#67849c', 4, 3);
       break;
     }
+
+    case 'storm_overlord': {
+      // Crowned Eye of the Storm titan in violet-obsidian armor & golden storm halo
+      const hover = frame === 1 ? -1 : 0;
+      // Golden lightning crown spikes
+      px(4, 0 + hover, '#ffd859', 2, 2);
+      px(7, 0 + hover, '#fff3a8', 2, 3);
+      px(10, 0 + hover, '#ffd859', 2, 2);
+      // Helmet & glowing storm eye visor
+      px(4, 2 + hover, '#2f1c4d', 8, 4);
+      px(5, 3 + hover, '#5f3799', 6, 3);
+      px(6, 4 + hover, '#d9b5ff', 4, 1);
+      px(7, 4 + hover, '#ffffff', 2, 1);
+      // Shoulder pauldrons & storm cloak
+      px(1, 5 + hover, '#452473', 14, 7);
+      px(2, 6 + hover, '#7c47c9', 12, 6);
+      px(1, 6 + hover, '#ffd859', 2, 2);
+      px(13, 6 + hover, '#ffd859', 2, 2);
+      // Chest Storm Eye Core
+      px(6, 7 + hover, '#180d2b', 4, 4);
+      px(7, 8 + hover, '#c985ff', 2, 2);
+      px(7, 8 + hover, '#ffffff', 1, 1);
+      // Floating tempest gauntlet bolts & trailing cloak wisps
+      px(0, 8 + (frame === 1 ? 0 : 1), '#b48cff', 2, 4);
+      px(14, 8 + (frame === 0 ? 0 : 1), '#b48cff', 2, 4);
+      px(4, 12 + hover, '#3a1f61', 3, 4);
+      px(9, 12 + hover, '#3a1f61', 3, 4);
+      px(6, 12 + (frame === 1 ? 1 : 0), '#9b63f2', 4, 3);
+      break;
+    }
   }
 
   return c;
@@ -258,6 +288,7 @@ export function createMonsterSpriteAtlas(): MonsterSpriteAtlas {
     'frost_wolf',
     'ice_wisp',
     'yeti_brute',
+    'storm_overlord',
   ];
 
   const atlas = {} as MonsterSpriteAtlas;

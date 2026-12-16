@@ -90,4 +90,26 @@ export class SoundManager {
     this.playTone(440, 880, 0.24, 'triangle', 0.11);
     this.playTone(660, 1100, 0.22, 'sine', 0.09);
   }
+
+  playSkillCast(
+    season: 'spring' | 'summer' | 'autumn' | 'winter' | 'storm'
+  ): void {
+    switch (season) {
+      case 'spring':
+        this.playTone(460, 720, 0.14, 'sine', 0.08);
+        break;
+      case 'summer':
+        this.playTone(280, 110, 0.18, 'sawtooth', 0.09);
+        break;
+      case 'autumn':
+        this.playTone(360, 210, 0.15, 'triangle', 0.08);
+        break;
+      case 'winter':
+        this.playTone(680, 380, 0.16, 'sine', 0.08);
+        break;
+      case 'storm':
+        this.playTone(520, 95, 0.2, 'sawtooth', 0.1);
+        break;
+    }
+  }
 }
