@@ -1,0 +1,70 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-display: 'Chakra Petch', ui-sans-serif, system-ui, sans-serif;
+    --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+  }
+
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background-color: #14181f;
+    color: #f4efe1;
+    font-family: var(--font-display);
+    -webkit-tap-highlight-color: transparent;
+    user-select: none;
+    touch-action: none;
+  }
+}
+
+.pixel-canvas {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+/* Minimalist stepped pixel-art frame without blur or soft SaaS cards */
+.pixel-panel {
+  background-color: rgba(20, 24, 31, 0.92);
+  border: 2px solid #d9cbb0;
+  box-shadow:
+    inset 0 0 0 2px #3b352e,
+    0 4px 0 0 #0b0d11;
+}
+
+.pixel-panel-dark {
+  background-color: rgba(16, 20, 26, 0.94);
+  border: 2px solid #8f8470;
+  box-shadow:
+    inset 0 0 0 2px #262a33,
+    0 4px 0 0 #090b0f;
+}
+
+.pixel-btn {
+  border: 2px solid #f5ebd6;
+  box-shadow:
+    inset 0 -3px 0 0 rgba(0, 0, 0, 0.35),
+    0 4px 0 0 #0b0d11;
+  transition: transform 90ms steps(2), background-color 120ms ease;
+}
+
+.pixel-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+.pixel-btn:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow:
+    inset 0 -1px 0 0 rgba(0, 0, 0, 0.35),
+    0 2px 0 0 #0b0d11;
+}
+
+.font-pixel-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}

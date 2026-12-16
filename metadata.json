@@ -1,0 +1,8 @@
+{
+  "name": "Remix Four Seasons World",
+  "description": "Nền móng game 2D pixel art góc nhìn perspective top-down với 4 mùa, camera bám nhân vật, minimap và hệ thống va chạm.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
